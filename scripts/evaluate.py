@@ -1,7 +1,9 @@
 """Run a solver over many input files, check every result, and summarise.
 
-Usage:  python scripts/evaluate.py dataset/train --solver baseline --out out/baseline [--limit 50]
-Writes <out>/<name>.json per input and <out>/results.csv, prints a summary.
+Usage:  python scripts/evaluate.py [val|quick|train|<folder>] [--solver baseline] [--out DIR] [--limit 50]
+The default input is the validation split (validation/val.txt, 32 files). A split name reads its
+list from validation/ and the files from dataset/train. Writes <out>/<name>.json per input and
+<out>/results.csv (default out/<solver>_<split>), prints a summary.
 """
 from __future__ import annotations
 
@@ -19,6 +21,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from nesting.checker import check  # noqa: E402
 from nesting.geometry import load_problem  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+SPLITS = ("train", "val", "quick")
+
+
+def input_files(source: str) -> list[Path]:
+    if source in SPLITS:
+        names = (ROOT / "validation" / f"{source}.txt").read_text(encoding="utf-8").split()
+        train = ROOT / "dataset" / "train"
+        if not train.exists():
+            sys.exit(f"{train} not found: clone the dataset first (see README)")
+        return [train / n for n in names]
+    return sorted(Path(source).glob("*.json"))
 
 
 def run_one(args):
@@ -42,14 +57,16 @@ def run_one(args):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("folder")
+    ap.add_argument("source", nargs="?", default="val", help="train | val | quick | a folder of inputs")
     ap.add_argument("--solver", default="baseline")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=None, help="default out/<solver>_<source>")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--time-limit", type=float, default=100.0)
     ap.add_argument("--workers", type=int, default=0, help="0 = one per CPU")
     a = ap.parse_args()
-    files = sorted(Path(a.folder).glob("*.json"))
+    files = input_files(a.source)
+    if a.out is None:
+        a.out = str(ROOT / "out" / f"{a.solver}_{Path(a.source).name}")
     if a.limit:
         files = files[: a.limit]
     Path(a.out).mkdir(parents=True, exist_ok=True)
@@ -65,6 +82,7 @@ def main() -> int:
     gap_to_bound = [r["area_bound"] - r["n"] for r in rows]
     print(f"files: {len(rows)}  wall time: {time.perf_counter() - t0:.1f}s")
     print(f"valid: {sum(r['valid'] for r in rows)}/{len(rows)}")
+    print(f"total sets: {sum(r['n'] for r in rows)}")
     print(f"total WA: {sum(r['waste_area'] for r in rows):,.0f} mm2")
     print(f"utilization: mean {st.mean(util):.4f}  median {st.median(util):.4f}  min {min(util):.4f}  max {max(util):.4f}")
     print(f"sets below area bound: mean {st.mean(gap_to_bound):.2f}  max {max(gap_to_bound)}")
