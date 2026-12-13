@@ -22,11 +22,35 @@ git clone https://github.com/miqua2308/ITHackathon.git dataset
 .venv\Scripts\python -m nesting.checker dataset\train\set_000000.json out\set_000000.json
 # draw it
 .venv\Scripts\python -m nesting.svg dataset\train\set_000000.json out\set_000000.json -o out\set_000000.svg
-# run + check every training file, write out\baseline\results.csv
+# run + check the validation split (see below), write out\baseline_val\results.csv
+.venv\Scripts\python scripts\evaluate.py val --solver baseline
+# or any folder of inputs
 .venv\Scripts\python scripts\evaluate.py dataset\train --solver baseline --out out\baseline
 # tests
 .venv\Scripts\python -m pytest -q tests
 ```
+
+## Train / validation split
+
+The 1000 organiser files are split once and kept fixed (`validation/*.txt`, made by
+`scripts/make_splits.py`). Validation: the files are sorted by baseline utilisation (how hard they
+are) and cut into 32 bins; one file is drawn from each with a fixed seed, and the hardest file
+(set_000948) is always in. Tune parameters and fit anything learned on `train` only; compare
+solver versions on `val`, always with the same time limit.
+
+| Split | Files | Use |
+|---|---|---|
+| `train` | 968 | Tuning, learning |
+| `val` | 32, hardest first; mean baseline utilisation 67.2% (all 1000: 67.3%) | Compare versions, 100 s each (~7 min on 8 workers) |
+| `quick` | 8, every 4th `val` file | Quick check after small edits, 30 s each |
+
+```powershell
+.venv\Scripts\python scripts\evaluate.py quick --solver <module> --time-limit 30 --workers 8
+.venv\Scripts\python scripts\evaluate.py val --solver <module> --workers 8
+```
+
+The summary prints total sets over the split; higher is better (ties: lower total WA).
+Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 
 ## Layout
 
@@ -43,7 +67,8 @@ git clone https://github.com/miqua2308/ITHackathon.git dataset
 | `nesting/greedy.py` | Bottom-left fill with real polygons: for each angle and height, slide in from the left until free, then settle down/left |
 | `nesting/overlap.py` | Guided local search: moves overlapping pieces to sampled positions with the least weighted overlap, raises the weights of pairs that keep overlapping; `compress` shrinks the strip step by step |
 | `nesting/svg.py` | SVG drawing of a layout, sets coloured, invalid sets red |
-| `scripts/evaluate.py` | Batch run + check over a folder, in parallel |
+| `scripts/evaluate.py` | Batch run + check over a split or a folder, in parallel |
+| `scripts/make_splits.py` | Picks the fixed train / val / quick split (lists in `validation/`) |
 
 ## Hybrid results (first 32 training files, 100 s each)
 
