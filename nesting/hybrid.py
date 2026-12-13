@@ -6,12 +6,16 @@
    local search moves pieces until nothing overlaps (`overlap.compress`).
 4. If that succeeds the layout is checked exactly, kept, and one more set is added: its pieces are
    greedily dropped into the holes (and past the end of the sheet), then compressed again.
+   If compression stops making progress, the attempt is restarted from the last feasible layout
+   with a shuffled piece order and a new seed, instead of grinding on until time runs out.
 5. When time runs out, the best layout that passed the exact check is returned.
 """
 from __future__ import annotations
 
 import os
 import time
+
+import numpy as np
 
 from . import baseline
 from .checker import check
@@ -24,12 +28,21 @@ from .shapes import build_shapes
 STRIP_FACTOR = 3.0  # length of the open-ended strip, in sheet lengths
 # how compress shrinks the strip (see overlap.compress); the env var is for benchmarking
 COMPRESS_MODE = os.environ.get("NESTING_COMPRESS_MODE", "alternate")
+# restart an attempt after this many seconds without 0.3% progress; off by default because on
+# val it did not help (549 vs 550 sets). Set NESTING_STALL_TIME=20 to experiment.
+STALL_TIME = float(os.environ.get("NESTING_STALL_TIME", "inf"))
+MIN_RESTART = 8.0  # s left needed to start another attempt
 
 
-def set_sequence(shapes, n_sets: int) -> list[int]:
-    """Pieces of n sets, set after set, largest first within a set."""
-    one = sorted([s.type_idx for s in shapes for _ in range(s.quantity)], key=lambda t: -shapes[t].area)
-    return one * n_sets
+def set_sequence(shapes, n_sets: int, rng=None) -> list[int]:
+    """Pieces of n sets, set after set, largest first within a set. With rng the areas are
+    jittered by up to 15%, so restarts try other orders."""
+    seq = []
+    for _ in range(n_sets):
+        one = [s.type_idx for s in shapes for _ in range(s.quantity)]
+        jit = {t: 1.0 if rng is None else rng.uniform(0.85, 1.15) for t in set(one)}
+        seq += sorted(one, key=lambda t: -shapes[t].area * jit[t])
+    return seq
 
 
 def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) -> dict:
@@ -47,35 +60,39 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) 
     lay = Layout(problem, shapes, capacity=per_set * (bound + 2) + 8)
 
     n = best_n + 1
-    if n > bound:
-        return best
-    lay.L = STRIP_FACTOR * problem.L
-    left = greedy_fill(lay, set_sequence(shapes, n), deadline, y_steps=16)
-    if left:
-        return best
-    S = Search(lay, seed)
-    while time.monotonic() < deadline:
-        ok = compress(S, problem.L, deadline, mode=COMPRESS_MODE)
-        if log:
-            log(f"n={n} compress ok={ok} L={lay.length_used():.1f} ({time.monotonic() - t0:.1f}s)")
-        if not ok:
-            break
-        sol = lay.to_solution()
-        rep = check(problem, sol)
-        if not (rep.valid and rep.n == n):
-            if log:
-                log(f"exact check rejected n={n}: {rep.errors[:2]}")
-            break
-        best, best_n = sol, n
-        n += 1
-        if n > bound:
-            break
-        # add one more set: holes first, then past the end of the sheet
-        S.set_length(STRIP_FACTOR * problem.L)
-        left = greedy_fill(lay, set_sequence(shapes, 1), deadline, y_steps=16)
+    rng = np.random.default_rng(seed)
+    feasible = None  # layout state holding best_n sets on the sheet (None: only the baseline)
+    attempt = 0
+    while n <= bound and deadline - time.monotonic() > (0 if attempt == 0 else MIN_RESTART):
+        # starting point for n sets: greedy strip from scratch, or one more set on the last fit
+        jitter = rng if attempt else None
+        if feasible is None:
+            lay.count = 0
+            lay.L = STRIP_FACTOR * problem.L
+            left = greedy_fill(lay, set_sequence(shapes, n, jitter), deadline, y_steps=16)
+        else:
+            lay.restore(feasible)
+            lay.L = STRIP_FACTOR * problem.L  # holes first, then past the end of the sheet
+            left = greedy_fill(lay, set_sequence(shapes, 1, jitter), deadline, y_steps=16)
         if left:
             break
-        S = Search(lay, seed + n)
+        S = Search(lay, seed + 1000 * attempt + n)
+        ok = compress(S, problem.L, deadline, mode=COMPRESS_MODE, stall_time=STALL_TIME)
+        if log:
+            log(f"n={n} attempt {attempt} compress ok={ok} L={lay.length_used():.1f} "
+                f"({time.monotonic() - t0:.1f}s)")
+        if ok:
+            sol = lay.to_solution()
+            rep = check(problem, sol)
+            if rep.valid and rep.n == n:
+                best, best_n = sol, n
+                feasible = lay.copy_state()
+                n += 1
+                attempt = 0
+                continue
+            if log:
+                log(f"exact check rejected n={n}: {rep.errors[:2]}")
+        attempt += 1
     return best
 
 

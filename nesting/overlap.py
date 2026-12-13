@@ -216,21 +216,27 @@ class Search:
         return not (chk > 0).any()
 
 def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
-             attempt_time: float = 4.0, log=None, mode: str = "alternate", strikes: int = 3) -> bool:
+             attempt_time: float = 4.0, log=None, mode: str = "alternate", strikes: int = 3,
+             stall_time: float = math.inf) -> bool:
     """Shrink the strip from its current used length down to target_L, clearing overlaps after
     every shrink. Two ways to shrink: "clamp" pulls in only the pieces past the new end (fast
     while there is slack); "slice" removes a thin vertical slice at a random position, as sparrow
     does, spreading the squeeze over the whole sheet (better once it is tight). "alternate"
     starts with clamp and switches after every failed attempt. A failed resolve is not thrown
     away: the search continues from its least-overlapping state after shaking the worst pieces,
-    up to `strikes` times, before going back to the last feasible layout. Leaves the layout at
-    the shortest feasible length reached. True if it reached target_L."""
+    up to `strikes` times, before going back to the last feasible layout. Gives up after
+    stall_time seconds without shrinking at least another 0.3%. Leaves the layout at the shortest feasible
+    length reached. True if it reached target_L."""
     lay = S.lay
     L = max(lay.length_used(), target_L)
     S.set_length(L)
     r = step
     use_slice = mode == "slice"
+    last_progress = time.monotonic()
+    L_mark = L
     while L > target_L + 1e-9 and time.monotonic() < deadline:
+        if time.monotonic() - last_progress > stall_time:
+            break
         newL = max(target_L, L - r * L)
         if L - newL < 0.05:
             newL = max(target_L, L - 0.05)
@@ -249,6 +255,9 @@ def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
         if ok:
             L = newL
             r = min(step, r * 1.5)
+            if L <= L_mark * 0.997:
+                last_progress = time.monotonic()
+                L_mark = L
         else:
             lay.restore(st)
             S.set_length(L)

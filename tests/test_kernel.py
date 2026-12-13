@@ -130,3 +130,20 @@ def test_first_free_shift_stops_at_contact(polys):
         contained = any(Polygon(o).contains(sA) or sA.contains(Polygon(o)) for o in obstacles)
         if not contained:
             assert max(overlaps) < 1e-6, (d, overlaps)
+
+
+def test_outward_simplification_contains_and_is_cheap():
+    from shapely.geometry import Polygon as SP
+    from nesting.shapes import SIMPLIFY_BUDGET, inflate, simplify_outward, HALF
+    rng = np.random.default_rng(7)
+    for _ in range(200):
+        k = int(rng.integers(8, 60))
+        ang = np.sort(rng.uniform(0, 2 * math.pi, k))
+        r = rng.uniform(50, 150, k)
+        v = np.column_stack([r * np.cos(ang), r * np.sin(ang)])  # star-shaped, CCW
+        infl = inflate(v, HALF)
+        q = simplify_outward(infl, SIMPLIFY_BUDGET)
+        P, Q = SP(infl), SP(q)
+        assert Q.is_valid and Q.buffer(1e-9).covers(P)
+        assert Q.area <= P.area * (1 + SIMPLIFY_BUDGET) + 1e-6
+        assert len(q) <= len(infl)
