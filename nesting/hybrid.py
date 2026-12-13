@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import os
 import time
 
 from . import baseline
@@ -21,6 +22,8 @@ from .overlap import Search, compress
 from .shapes import build_shapes
 
 STRIP_FACTOR = 3.0  # length of the open-ended strip, in sheet lengths
+# how compress shrinks the strip (see overlap.compress); the env var is for benchmarking
+COMPRESS_MODE = os.environ.get("NESTING_COMPRESS_MODE", "alternate")
 
 
 def set_sequence(shapes, n_sets: int) -> list[int]:
@@ -52,7 +55,7 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) 
         return best
     S = Search(lay, seed)
     while time.monotonic() < deadline:
-        ok = compress(S, problem.L, deadline)
+        ok = compress(S, problem.L, deadline, mode=COMPRESS_MODE)
         if log:
             log(f"n={n} compress ok={ok} L={lay.length_used():.1f} ({time.monotonic() - t0:.1f}s)")
         if not ok:

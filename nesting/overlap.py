@@ -138,6 +138,18 @@ class Search:
             if x > lim[1]:
                 lay.set_item(i, t, lay.theta[i], max(lim[0], lim[1]), y)
 
+    def remove_slice(self, x_cut: float, delta: float):
+        """Cut a vertical slice of width delta at x_cut: pieces whose reference point lies right
+        of the cut move left by delta. The overlap this creates is spread over every piece along
+        the cut, in small amounts, instead of piling up at the end of the strip."""
+        lay = self.lay
+        for i in range(lay.count):
+            x, y = lay.pos[i]
+            if x > x_cut:
+                t = int(lay.type[i])
+                _, lim = lay.rotated(t, lay.theta[i])
+                lay.set_item(i, t, lay.theta[i], max(lim[0], x - delta), y)
+
     # ---- main loop ------------------------------------------------------------------------
     def resolve(self, deadline: float, max_stall: int = 200) -> bool:
         """Move pieces until nothing overlaps. True on success."""
@@ -183,19 +195,25 @@ class Search:
         return not (chk > 0).any()
 
 def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
-             attempt_time: float = 4.0, log=None) -> bool:
+             attempt_time: float = 4.0, log=None, mode: str = "alternate") -> bool:
     """Shrink the strip from its current used length down to target_L, clearing overlaps after
-    every shrink. Leaves the layout at the shortest feasible length reached. True if it reached
-    target_L."""
+    every shrink. Two ways to shrink: "clamp" pulls in only the pieces past the new end (fast
+    while there is slack); "slice" removes a thin vertical slice at a random position, as sparrow
+    does, spreading the squeeze over the whole sheet (better once it is tight). "alternate"
+    starts with clamp and switches after every failed attempt. Leaves the layout at the shortest
+    feasible length reached. True if it reached target_L."""
     lay = S.lay
     L = max(lay.length_used(), target_L)
     S.set_length(L)
     r = step
+    use_slice = mode == "slice"
     while L > target_L + 1e-9 and time.monotonic() < deadline:
         newL = max(target_L, L - r * L)
         if L - newL < 0.05:
             newL = max(target_L, L - 0.05)
         st = lay.copy_state()
+        if use_slice:
+            S.remove_slice(float(S.rng.uniform(0.0, L)), L - newL)
         S.set_length(newL)
         S.w[:lay.count, :lay.count] = 1.0
         S.refresh_all()
@@ -207,6 +225,8 @@ def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
             lay.restore(st)
             S.set_length(L)
             r = max(r * 0.5, 0.0005)
+            if mode == "alternate":
+                use_slice = not use_slice
         if log:
             log(f"L={L:.1f} try={newL:.1f} ok={ok} r={r:.4f}")
     S.refresh_all()

@@ -76,6 +76,8 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 |---|---|---|---|---|
 | baseline | 504 | 32/32 | 67.2% | 94,604,848 |
 | hybrid v1 (strip compression, right-end clamp) | 539 | 32/32 | 72.1% | 80,255,859 |
+| v2: random-slice shrink only | 542 | 32/32 | 72.4% | 79,468,608 |
+| **v2: alternate clamp / random slice after each failure** | **543** | 32/32 | 72.7% | 78,773,752 |
 
 ## Baseline results (1000 training files)
 
