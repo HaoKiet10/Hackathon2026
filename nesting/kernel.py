@@ -228,7 +228,10 @@ def penetration_axis(A, na, B, nb, axis, buf):
         for k in range(cnt):
             a = buf[k, 0]
             b = buf[k, 1]
-            if a <= hi and b >= lo:
+            # endpoints that should coincide can differ in the last bits (near-parallel edges
+            # of near-identical pieces): merge across gaps up to TOUCH, which only ever widens
+            # the colliding range
+            if a <= hi + TOUCH and b >= lo - TOUCH:
                 if a < lo:
                     lo = a
                     changed = True

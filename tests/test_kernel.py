@@ -62,6 +62,20 @@ def test_identical_pieces_at_same_spot_collide(polys):
         assert d > 1.0  # must not stay on top of the identical piece
 
 
+def test_near_identical_slivers_overlap():
+    # Two copies of a thin 400 mm sliver, offset by (0.01, 0.16) mm almost along its long edges.
+    # The contact intervals of the parallel edges meet at a shift of ~0.0015 mm, but their
+    # endpoints differ by ~1e-15, and an exact merge stopped the colliding range there: the
+    # periodic cell search found this and stacked identical pieces on top of each other.
+    A = np.array([[-2.0808434223600316, 2.158008743073566], [26.167572619317436, 406.12917883584885],
+                  [6.019914943869466, 384.99022334080433], [-20.659476294399, 3.4571533100841805]])
+    B = np.array([[-2.090617128215646, 1.9972762073249442], [26.157798913461825, 405.96844630010025],
+                  [6.010141238013851, 384.8294908050557], [-20.669250000254614, 3.2964207743355587]])
+    buf = np.empty((1000, 2))
+    assert Polygon(A).intersection(Polygon(B)).area > 0.9 * Polygon(A).area
+    assert K.penetration(A, 4, bb(A), B, 4, bb(B), buf) > 10.0
+
+
 def test_piece_inside_another_sharing_an_edge_overlaps():
     big = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]])
     small = np.array([[0.0, 40.0], [20.0, 40.0], [20.0, 60.0], [0.0, 60.0]])  # shares x=0 edge
