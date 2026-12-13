@@ -86,11 +86,15 @@ What was tried and dropped (numbers on single files, 60-100 s):
 - k = 2, 3, 4, 6 sets per cell: always less dense than k = 1 in the same time (e.g. set_000617:
   k=1 81.5%, k=2 78.8%, k=4 79.3%, k=6 77.6%). Pieces turn by 180 degrees inside the search, so
   "two copies, one rotated" is covered by k = 2.
+- Several starts per cell (`--starts 3`: other seeds and jittered piece orders, each shrunk for
+  part of the time, the best tiling one continued): 575 sets on `val` vs 577-580 for one start.
+  Rerunning one start changes about 10 files by one set either way; even the best result per file
+  over three full runs is only 582, so splitting the time between starts cannot gain much.
 - 2D torus cells (lattice (a, 0), (bx, by), no walls; `--height`): denser (set_000005 88%, set_000617
   85% with bx = a/2), but cutting rows at the long edges loses 3-5 sets; after border fill they
   still trail the cylinder (set_000005 20 vs 21, 617 28 vs 29, 145 14 vs 17, 386 19 vs 20).
 
-On `val` (below) it never does worse than hybrid v4: 22 files +1 or +2 sets, 10 equal. The gain
+On `val` (below, v2 run) it never does worse than hybrid v4: 22 files +1 or +2 sets, 10 equal. The gain
 per file is largest for small sets that fit many times (set area < 0.3 m2: +1.4 sets per file,
 8 files), then medium (0.3-0.5 m2: +0.8, 14 files); sets of >= 0.5 m2 (5-14 copies) gain +0.5 per
 file, each set being 6-13% of the sheet. Relative to the set count the gain is similar (~5%) for
@@ -109,7 +113,18 @@ gaps up to `TOUCH` (only ever widens the colliding range); `tests/test_kernel.py
 | baseline | 504 | 32/32 | 67.2% | 94,604,848 |
 | hybrid v4 (`feature/hybrid-solver`) | 550 | 32/32 | 73.5% | 76,200,018 |
 | crystal v1: one-set cylinder cell, tiled, ends filled | 569 | 32/32 | 76.8% | 66,968,046 |
-| **crystal v2: + kernel interval-merge fix, drop bad sets instead of falling back** | **577** | 32/32 | 77.3% | 65,396,034 |
+| crystal v2: + kernel interval-merge fix, drop bad sets instead of falling back | 577 | 32/32 | 77.3% | 65,396,034 |
+| v3 try: race of 3 starts (40% of the cell time), best one continued | 575 | 32/32 | 77.1% | 66,047,218 |
+| v3 try: shrink step kept between compress calls (1 start) | 580 | 32/32 | 77.7% | 64,144,130 |
+| crystal v3 (committed): the above + start period cleared of the inflated outlines | 573 | 32/32 | 77.1% | 65,865,921 |
+
+Run-to-run noise is as large as these changes: the cell search diverges from tiny differences
+(same seed, start period 0.2 mm apart: set_000617 81.7% vs 77.4% density, set_000413 78.6% vs
+80.6%). The four crystal runs above from v2 on (577, 580, 573; 575 with the race) average
+576; 13 files change by one or two sets between them. None of the v3 changes is measurably better
+or worse; they are kept because the race is off by default and the other two are correct. v3
+against hybrid v4: 22 files better, 10 equal, none worse; coverage from 65.5% (set_000948) to
+81.6% (set_000511).
 
 `quick` (8 files, 30 s): crystal v2 134 sets, 8/8 valid, 75.8% (hybrid v4 on the same files at 100 s: 130).
 

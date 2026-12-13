@@ -20,6 +20,7 @@ switches on a sheared 2D lattice (a, 0), (bx, by) for comparison.
 from __future__ import annotations
 
 import math
+import os
 import time
 
 import numpy as np
@@ -34,6 +35,10 @@ from .overlap import G, Moves, Search, compress
 from .shapes import build_shapes
 
 STRIP_FACTOR = 3.0
+# cells raced against each other (1 = no race), and the share of the cell time the race takes;
+# the env vars are for benchmarking
+STARTS = int(os.environ.get("NESTING_CRYSTAL_STARTS", "1"))
+RACE_FRAC = float(os.environ.get("NESTING_CRYSTAL_RACE", "0.4"))
 
 
 # ---- the periodic cell ------------------------------------------------------------------------
@@ -78,6 +83,8 @@ class Cell:
         K.seed_rng(seed)
         self.a = 0.0
         self.by = 0.0
+        self.r = 0.01  # current shrink step, kept between compress calls
+        self.k = 1  # sets in the cell
 
     # ---- placement ------------------------------------------------------------------------
     def set_period(self, a: float, by: float | None = None):
@@ -252,7 +259,7 @@ class Cell:
         """Shrink the cell as far as the time allows. Leaves the cell at the smallest feasible
         area found (the cell must be feasible on entry)."""
         best = self.state()
-        r = step
+        r = min(step, self.r)
         use_slice = True
         while time.monotonic() < deadline:
             area = self.area()
@@ -278,26 +285,34 @@ class Cell:
                 use_slice = not use_slice
             if log:
                 log(f"  a={self.a:.1f} by={self.by:.1f} ok={ok} r={r:.4f}")
+        self.r = r
         self.restore(best)
         self.refresh_all()
         return best
 
 
 def initial_cell(problem: Problem, shapes, k: int, deadline: float, seed: int = 0,
-                 height: float | None = None, shear: float = 0.0) -> Cell | None:
+                 height: float | None = None, shear: float = 0.0,
+                 jitter: bool = False) -> Cell | None:
     """k sets packed bottom-left into a strip; the period is the used length plus the gap.
-    With height (experimental) the strip is that high and the cell is a 2D torus."""
+    With height (experimental) the strip is that high and the cell is a 2D torus. With jitter
+    the piece areas are scaled by up to 15% before sorting, so other starts begin elsewhere."""
     seq = []
     for _ in range(k):
         seq += [s.type_idx for s in shapes for _ in range(s.quantity)]
-    seq.sort(key=lambda t: -shapes[t].area)
+    rng = np.random.default_rng(seed)
+    jit = rng.uniform(0.85, 1.15, len(shapes)) if jitter else np.ones(len(shapes))
+    seq.sort(key=lambda t: -shapes[t].area * jit[t])
     strip = problem if height is None else Problem(problem.L, height, problem.pieces)
     lay = Layout(strip, shapes, capacity=len(seq) + 4)
     lay.L = STRIP_FACTOR * problem.L * max(1, k)
     left = greedy_fill(lay, seq, deadline, y_steps=16)
     if left:
         return None
-    a0 = lay.length_used() + 1.1
+    # the period must clear the inflated outlines, which reach past the real piece by more than
+    # half the gap at sharp corners (mitre joins, outward simplification): span + a hair
+    bb = lay.bbs[:lay.count]
+    a0 = float(bb[:, 2].max() - bb[:, 0].min()) + 0.01
     if height is None:
         cell = Cell(problem, shapes, [int(t) for t in lay.type[:lay.count]],
                     k * problem.set_area / problem.W, seed)
@@ -305,7 +320,8 @@ def initial_cell(problem: Problem, shapes, k: int, deadline: float, seed: int = 
     else:
         cell = Cell(problem, shapes, [int(t) for t in lay.type[:lay.count]], 0.7 * a0, seed,
                     b_min=0.7 * height, shear=shear)
-        cell.set_period(a0, height + 1.1)
+        cell.set_period(a0, float(bb[:, 3].max() - bb[:, 1].min()) + 0.01)
+    cell.k = k
     cell.place_all(lay.pos[:lay.count, 0], lay.pos[:lay.count, 1], lay.theta[:lay.count])
     cell.refresh_all()
     return cell
@@ -430,9 +446,14 @@ def checked(problem: Problem, sol: dict):
 
 def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None,
           ks: list[int] | None = None, fill_frac: float = 0.1,
-          height: float | None = None, shear: float = 0.5) -> dict:
-    """ks: sets per cell to try, one after the other (default [1]: on val, one set per cell
-    gave the densest cells in the time). fill_frac of the time is kept for the ends.
+          height: float | None = None, shear: float = 0.5,
+          starts: int | None = None, race_frac: float | None = None) -> dict:
+    """starts > 1 (off by default): that many cells (piece order jittered, other seeds) are
+    shrunk one after the other for race_frac of the cell time and the one that tiles best is
+    shrunk further for the rest. On val it did not help (575 vs 577-580 sets): run-to-run noise
+    is +-1 set on a third of the files, and early density predicts the final one poorly. ks: sets per cell,
+    cycled over the starts (default [1]: on val, one set per cell gave the densest cells in the
+    time). fill_frac of the time is kept for the ends.
     height: use a 2D torus cell of this initial height (lattice vectors (a, 0), (shear*a, by))
     instead of the full-height cylinder; for comparison only, it loses sets at the long edges."""
     t0 = time.monotonic()
@@ -450,41 +471,54 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None,
     per_set = int(quantities.sum())
     sheet = Layout(problem, shapes, capacity=per_set * (bound + 2) + 8)
 
-    # 1. cells
+    # 1. cells: a race of `starts` cells, then the best one gets the rest of the time
     ks = ks or [1]
+    starts = max(1, STARTS if starts is None else starts)
+    race_frac = RACE_FRAC if race_frac is None else race_frac
+    cell_start = time.monotonic()
     cell_end = deadline - fill_frac * time_limit
-    best_cell = None  # (n, density, cell)
-    for j, k in enumerate(ks):
-        now = time.monotonic()
-        budget = (cell_end - now) / (len(ks) - j)
-        if budget <= 1.0:
-            break
-        cell = initial_cell(problem, shapes, k, now + budget, seed + j, height, shear)
-        if cell is None:
-            continue
-        cell.compress(now + budget, area_floor=k * problem.set_area)
+    race_end = cell_start + race_frac * (cell_end - cell_start) if starts > 1 else cell_end
+
+    def rate(cell):
         if cell.torus:
             n = best_lattice_tiling(cell, sheet, quantities, areas)[0]
         else:
-            _, n = best_phase(cell, sheet, quantities, areas)
-        dens = k * problem.set_area / cell.area()
-        if j == len(ks) - 1 and n >= dens * problem.L * problem.W // problem.set_area:
-            # the ends cannot take another set at this density: spend the fill time on the cell
-            cell.compress(deadline - 0.5, area_floor=k * problem.set_area)
-            if cell.torus:
-                n = best_lattice_tiling(cell, sheet, quantities, areas)[0]
-            else:
-                _, n = best_phase(cell, sheet, quantities, areas)
-            dens = k * problem.set_area / cell.area()
+            n = best_phase(cell, sheet, quantities, areas)[1]
+        return n, cell.k * problem.set_area / cell.area()
+
+    cands = []  # (n, density, cell)
+    for j in range(starts):
+        k = ks[j % len(ks)]
+        now = time.monotonic()
+        budget = (race_end - now) / (starts - j)
+        if budget <= 1.0:
+            break
+        cell = initial_cell(problem, shapes, k, now + budget, seed + j, height, shear, jitter=j > 0)
+        if cell is None:
+            continue
+        cell.compress(now + budget, area_floor=k * problem.set_area)
+        n, dens = rate(cell)
         if log:
-            log(f"k={k} a={cell.a:.1f} density={dens:.4f} tiled n={n} ({time.monotonic() - t0:.1f}s)")
-        if best_cell is None or (n, dens) > best_cell[:2]:
-            best_cell = (n, dens, cell)
-    if best_cell is None:
+            log(f"start {j}: k={k} a={cell.a:.1f} density={dens:.4f} tiled n={n} "
+                f"({time.monotonic() - t0:.1f}s)")
+        cands.append((n, dens, cell))
+    if not cands:
         return best
+    n, dens, cell = max(cands, key=lambda c: c[:2])
+    cands.clear()
+    area_floor = cell.k * problem.set_area
+    if time.monotonic() < cell_end - 1.0:
+        cell.compress(cell_end, area_floor=area_floor)
+        n, dens = rate(cell)
+    if n >= dens * problem.L * problem.W // problem.set_area:
+        # the ends cannot take another set at this density: spend the fill time on the cell
+        cell.compress(deadline - 0.5, area_floor=area_floor)
+        n, dens = rate(cell)
+    if log:
+        log(f"cell: k={cell.k} a={cell.a:.1f} density={dens:.4f} tiled n={n} "
+            f"({time.monotonic() - t0:.1f}s)")
 
     # 2. tile
-    _, dens, cell = best_cell
     if cell.torus:
         _, _, phi, origin = best_lattice_tiling(cell, sheet, quantities, areas)
         tile_lattice(cell, sheet, phi, origin)
@@ -555,10 +589,12 @@ def main(argv=None) -> int:
     ap.add_argument("--k", type=int, nargs="*", default=None)
     ap.add_argument("--height", type=float, default=None, help="2D torus cell (experimental)")
     ap.add_argument("--fill-frac", type=float, default=0.1)
+    ap.add_argument("--starts", type=int, default=None)
+    ap.add_argument("--race", type=float, default=None, help="share of the cell time for the race")
     args = ap.parse_args(argv)
     problem = load_problem(args.input)
     sol = solve(problem, args.time_limit, log=print, ks=args.k, height=args.height,
-                fill_frac=args.fill_frac)
+                fill_frac=args.fill_frac, starts=args.starts, race_frac=args.race)
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(sol, f)
     rep = check(problem, sol)

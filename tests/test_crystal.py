@@ -94,9 +94,19 @@ def test_torus_cell_tiles_into_a_valid_layout():
     assert rep.n == n > 0
 
 
-def test_solve_small_example_is_valid():
+def test_jittered_start_is_a_feasible_cell_and_keeps_its_step():
     p = problem_from_dict(EXAMPLE)
-    rep = check(p, crystal.solve(p, time_limit=10))
+    cell = crystal.initial_cell(p, build_shapes(p), 1, time.monotonic() + 10, seed=3, jitter=True)
+    assert cell.feasible()
+    cell.compress(time.monotonic() + 3, area_floor=p.set_area)
+    assert cell.feasible()
+    assert 0.0005 <= cell.r <= 0.01  # the next compress call starts from this step
+
+
+@pytest.mark.parametrize("starts", [1, 3])
+def test_solve_small_example_is_valid(starts):
+    p = problem_from_dict(EXAMPLE)
+    rep = check(p, crystal.solve(p, time_limit=10, starts=starts))
     assert rep.valid, rep.errors[:5]
     assert rep.n >= check(p, baseline.solve(p)).n
 
