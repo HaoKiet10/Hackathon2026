@@ -17,7 +17,10 @@ from . import kernel as K
 from .layout import Layout
 
 TOL = 1e-7
-N_ANGLES = 8  # min-area-rectangle angle + k * 45 degrees
+N_BASE = 8  # base angles: min-area-rectangle angle + k * 45 degrees
+OFFSETS_DEG = (-4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0)  # small turns around each base angle
+G = len(OFFSETS_DEG)
+N_ANGLES = N_BASE * G  # angle index a = base * G + offset
 
 
 class Moves:
@@ -32,7 +35,8 @@ class Moves:
         vmax = lay.verts.shape[1]
         for s in lay.shapes:
             th0 = s.base_angles[0]
-            angs = np.array([(th0 + k * math.pi / 4) % (2 * math.pi) for k in range(N_ANGLES)])
+            angs = np.array([(th0 + k * math.pi / 4 + math.radians(o)) % (2 * math.pi)
+                             for k in range(N_BASE) for o in OFFSETS_DEG])
             RP = np.zeros((N_ANGLES, vmax, 2))
             RN = np.zeros(N_ANGLES, dtype=np.int64)
             LIM = np.zeros((N_ANGLES, 4))
@@ -102,7 +106,7 @@ class Search:
             cur_v = self.item_value(i)
         a, x, y, v = K.search_move(mv.RP[t], mv.RN[t], mv.LIM[t], mv.PB[t], a0, x0, y0, cur_v, i,
                                    lay.verts, lay.nv, lay.bbs, lay.count, self.w,
-                                   n_glob, n_loc, scale, n_cd, self.A, self.abb, lay.buf)
+                                   n_glob, n_loc, scale, n_cd, G, self.A, self.abb, lay.buf)
         if v < cur_v:
             lay.set_item(i, t, float(mv.angles[t][a]), x, y)
             K.overlap_row(i, lay.verts, lay.nv, lay.bbs, lay.count, self.pens, lay.buf)
@@ -152,9 +156,11 @@ class Search:
 
     # ---- main loop ------------------------------------------------------------------------
     def resolve(self, deadline: float, max_stall: int = 200) -> bool:
-        """Move pieces until nothing overlaps. True on success."""
+        """Move pieces until nothing overlaps. True on success. On failure the layout is left at
+        the least-overlapping state seen, so a later attempt can continue from it."""
         lay = self.lay
         best = math.inf
+        best_state = None
         stall = 0
         while time.monotonic() < deadline:
             c = lay.count
@@ -171,11 +177,12 @@ class Search:
             tot = self.total()
             if tot < best * 0.999:
                 best = tot
+                best_state = (lay.copy_state(), self.pens[:c, :c].copy())
                 stall = 0
             else:
                 stall += 1
                 if stall > max_stall:
-                    return False
+                    break
             # guided local search: penalise the pairs that still overlap
             P = self.pens[:c, :c]
             m = P > 0
@@ -183,7 +190,21 @@ class Search:
                 W = self.w[:c, :c]
                 W[m] *= 1.2 + 0.8 * P[m] / P.max()
                 W[~m] = np.maximum(1.0, W[~m] * 0.98)
+        if best_state is not None:
+            st, pens = best_state
+            lay.restore(st)
+            self.pens[:lay.count, :lay.count] = pens
         return False
+
+    def shake(self, k: int = 3):
+        """Re-insert the k most-overlapping pieces at their best sampled spot anywhere on the
+        sheet, wherever they are now."""
+        c = self.lay.count
+        load = self.pens[:c, :c].sum(axis=1)
+        for i in np.argsort(-load)[:k]:
+            if load[i] <= 0:
+                break
+            self.move(int(i), 300, 60, 50.0, cur_v=math.inf)
 
     def exact_ok(self) -> bool:
         """Recheck every pair from scratch (the incremental matrix could be stale)."""
@@ -195,13 +216,15 @@ class Search:
         return not (chk > 0).any()
 
 def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
-             attempt_time: float = 4.0, log=None, mode: str = "alternate") -> bool:
+             attempt_time: float = 4.0, log=None, mode: str = "alternate", strikes: int = 3) -> bool:
     """Shrink the strip from its current used length down to target_L, clearing overlaps after
     every shrink. Two ways to shrink: "clamp" pulls in only the pieces past the new end (fast
     while there is slack); "slice" removes a thin vertical slice at a random position, as sparrow
     does, spreading the squeeze over the whole sheet (better once it is tight). "alternate"
-    starts with clamp and switches after every failed attempt. Leaves the layout at the shortest
-    feasible length reached. True if it reached target_L."""
+    starts with clamp and switches after every failed attempt. A failed resolve is not thrown
+    away: the search continues from its least-overlapping state after shaking the worst pieces,
+    up to `strikes` times, before going back to the last feasible layout. Leaves the layout at
+    the shortest feasible length reached. True if it reached target_L."""
     lay = S.lay
     L = max(lay.length_used(), target_L)
     S.set_length(L)
@@ -217,7 +240,12 @@ def compress(S: Search, target_L: float, deadline: float, step: float = 0.01,
         S.set_length(newL)
         S.w[:lay.count, :lay.count] = 1.0
         S.refresh_all()
-        ok = S.resolve(min(deadline, time.monotonic() + attempt_time), max_stall=60)
+        ok = False
+        for strike in range(strikes):
+            ok = S.resolve(min(deadline, time.monotonic() + attempt_time), max_stall=60)
+            if ok or time.monotonic() >= deadline:
+                break
+            S.shake()
         if ok:
             L = newL
             r = min(step, r * 1.5)

@@ -415,7 +415,7 @@ def weighted_at(P, n, pb, x, y, i, verts, nv, bbs, count, weights, cutoff, A, ab
 
 @njit(cache=True)
 def search_move(RP, RN, LIM, PB, cur_a, cur_x, cur_y, cur_v, i, verts, nv, bbs, count, weights,
-                n_glob, n_loc, scale, n_cd, A, abb, buf):
+                n_glob, n_loc, scale, n_cd, G, A, abb, buf):
     """Sample positions for item i (global uniform samples, then shrinking local samples around
     the best so far) and return the best (angle index, x, y, weighted overlap)."""
     na = RP.shape[0]
@@ -442,10 +442,13 @@ def search_move(RP, RN, LIM, PB, cur_a, cur_x, cur_y, cur_v, i, verts, nv, bbs, 
             break
         s = scale * 0.5 ** (10.0 * k / n_loc)
         a = best_a
-        if np.random.random() < 0.1:
-            a = np.random.randint(na)
-            if LIM[a, 0] > LIM[a, 1] or LIM[a, 2] > LIM[a, 3]:
-                continue
+        r = np.random.random()
+        if r < 0.05:
+            a = np.random.randint(na)  # any angle
+        elif r < 0.25:
+            a = (best_a // G) * G + np.random.randint(G)  # small turn: same base angle, other offset
+        if a != best_a and (LIM[a, 0] > LIM[a, 1] or LIM[a, 2] > LIM[a, 3]):
+            continue
         x = min(max(best_x + np.random.normal() * s, LIM[a, 0]), LIM[a, 1])
         y = min(max(best_y + np.random.normal() * s, LIM[a, 2]), LIM[a, 3])
         v = weighted_at(RP[a], RN[a], PB[a], x, y, i, verts, nv, bbs, count, weights, best_v, A, abb, buf)
