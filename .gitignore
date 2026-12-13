@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Generated layouts and reports
+out/
+*.svg
+
+# Organisers' dataset (clone it, see README)
+dataset/
+
+# Competition documents from the organisers
+*.doc
+*.docx
