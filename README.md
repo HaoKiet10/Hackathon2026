@@ -70,10 +70,12 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 | `scripts/evaluate.py` | Batch run + check over a split or a folder, in parallel |
 | `scripts/make_splits.py` | Picks the fixed train / val / quick split (lists in `validation/`) |
 
-## Hybrid results (first 32 training files, 100 s each)
+## Benchmark log (`val`, 32 files, 100 s each, 8 workers)
 
-All 32 valid; mean utilisation 71.8% against 68.6% for the baseline on the same files; one more
-set than the baseline on 15 files, two more on 4, the same on 13 (never fewer).
+| Version | Total sets | Valid | Mean utilisation | Total WA (mm²) |
+|---|---|---|---|---|
+| baseline | 504 | 32/32 | 67.2% | 94,604,848 |
+| hybrid v1 (strip compression, right-end clamp) | 539 | 32/32 | 72.1% | 80,255,859 |
 
 ## Baseline results (1000 training files)
 
