@@ -1,0 +1,6 @@
+__pycache__/
+.deps/
+.venv/
+/results/
+src/_packing.dll
+src/_packing.so
