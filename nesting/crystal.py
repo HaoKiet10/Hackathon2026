@@ -39,6 +39,13 @@ STRIP_FACTOR = 3.0
 # the env vars are for benchmarking
 STARTS = int(os.environ.get("NESTING_CRYSTAL_STARTS", "1"))
 RACE_FRAC = float(os.environ.get("NESTING_CRYSTAL_RACE", "0.4"))
+# plateau escape in Cell.compress: after KICK_STALL s without a smaller cell, stretch the best
+# cell by KICK_EXPAND, move KICK_FRAC of its pieces to random free spots, resolve, shrink again.
+# Off by default: over 42 paired 85 s runs on 8 val files, (8 s, 2%, 25%) changed the density by
+# -0.17% (better in 19); (15 s, 1%, 15%) and (15 s, 2%, 25%) by -0.05% and -0.02%.
+KICK_STALL = float(os.environ.get("NESTING_CRYSTAL_KICK_STALL", "inf"))
+KICK_EXPAND = float(os.environ.get("NESTING_CRYSTAL_KICK_EXPAND", "0.02"))
+KICK_FRAC = float(os.environ.get("NESTING_CRYSTAL_KICK_FRAC", "0.25"))
 
 
 # ---- the periodic cell ------------------------------------------------------------------------
@@ -85,6 +92,7 @@ class Cell:
         self.by = 0.0
         self.r = 0.01  # current shrink step, kept between compress calls
         self.k = 1  # sets in the cell
+        self.kicks = 0
 
     # ---- placement ------------------------------------------------------------------------
     def set_period(self, a: float, by: float | None = None):
@@ -254,14 +262,45 @@ class Cell:
             self.set_period(new_a, by)
         self.place_all(xs, ys, th)
 
+    def kick(self, deadline: float, expand: float, frac: float) -> bool:
+        """Leave a plateau: stretch the cell by `expand`, move a random `frac` of the pieces to
+        random free spots, and resolve. True if the result is feasible."""
+        self.shrink(1.0 + expand, use_slice=False)
+        self.w[:, :] = 1.0
+        self.refresh_all()
+        k = max(2, int(round(frac * self.m)))
+        for i in self.rng.choice(self.m, size=min(k, self.m), replace=False):
+            # with cur_v = inf the global sampling stops at the first spot without overlap
+            self.move(int(i), 300, 60, 50.0, cur_v=math.inf)
+        return self.resolve(deadline)
+
     def compress(self, deadline: float, area_floor: float, step: float = 0.01,
-                 attempt_time: float = 2.0, strikes: int = 3, log=None):
+                 attempt_time: float = 2.0, strikes: int = 3, log=None,
+                 stall: float | None = None, expand: float | None = None,
+                 frac: float | None = None):
         """Shrink the cell as far as the time allows. Leaves the cell at the smallest feasible
-        area found (the cell must be feasible on entry)."""
+        area found (the cell must be feasible on entry). After `stall` seconds without a new
+        smallest area, the best cell is kicked (see `kick`) and the shrinking goes on from there."""
+        stall = KICK_STALL if stall is None else stall
+        expand = KICK_EXPAND if expand is None else expand
+        frac = KICK_FRAC if frac is None else frac
         best = self.state()
+        best_area = self.area()
+        last_best = time.monotonic()
         r = min(step, self.r)
         use_slice = True
         while time.monotonic() < deadline:
+            if time.monotonic() - last_best > stall and deadline - time.monotonic() > 2 * attempt_time:
+                self.restore(best)
+                self.kicks += 1
+                if self.kick(min(deadline, time.monotonic() + 2 * attempt_time), expand, frac):
+                    last_best = time.monotonic()  # the kicked cell gets its own window
+                    r = step
+                else:
+                    self.restore(best)
+                if log:
+                    log(f"  kick {self.kicks}: a={self.a:.1f}")
+                continue
             area = self.area()
             ratio = max(area_floor / area, 1.0 - r)
             if area * (1.0 - ratio) < 0.05 * area / self.a:
@@ -277,7 +316,10 @@ class Cell:
                     break
                 self.shake()
             if ok:
-                best = self.state()
+                if self.area() < best_area:
+                    best = self.state()
+                    best_area = self.area()
+                    last_best = time.monotonic()
                 r = min(step, r * 1.5)
             else:
                 self.restore(st)

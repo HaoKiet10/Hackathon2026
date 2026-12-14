@@ -90,6 +90,10 @@ What was tried and dropped (numbers on single files, 60-100 s):
   part of the time, the best tiling one continued): 575 sets on `val` vs 577-580 for one start.
   Rerunning one start changes about 10 files by one set either way; even the best result per file
   over three full runs is only 582, so splitting the time between starts cannot gain much.
+- Plateau escape (`NESTING_CRYSTAL_KICK_STALL`): after some seconds without a smaller cell,
+  stretch the best cell by 1-4%, move 15-40% of its pieces to random free spots, resolve and shrink
+  again. Measured on the cell alone (8 files, 85 s, paired seeds): -0.17% density over 42 runs
+  for a kick after 8 s (better in 19), -0.02 to -0.07% for the other settings. Off.
 - 2D torus cells (lattice (a, 0), (bx, by), no walls; `--height`): denser (set_000005 88%, set_000617
   85% with bx = a/2), but cutting rows at the long edges loses 3-5 sets; after border fill they
   still trail the cylinder (set_000005 20 vs 21, 617 28 vs 29, 145 14 vs 17, 386 19 vs 20).

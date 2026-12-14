@@ -103,6 +103,16 @@ def test_jittered_start_is_a_feasible_cell_and_keeps_its_step():
     assert 0.0005 <= cell.r <= 0.01  # the next compress call starts from this step
 
 
+def test_compress_with_kicks_ends_feasible_and_no_larger():
+    p = problem_from_dict(EXAMPLE)
+    cell = crystal.initial_cell(p, build_shapes(p), 1, time.monotonic() + 10)
+    a0 = cell.a
+    cell.compress(time.monotonic() + 6, area_floor=p.set_area, stall=0.5)
+    assert cell.kicks > 0
+    assert cell.feasible()  # a kick never leaves the cell in a stretched or overlapping state
+    assert cell.a < a0
+
+
 @pytest.mark.parametrize("starts", [1, 3])
 def test_solve_small_example_is_valid(starts):
     p = problem_from_dict(EXAMPLE)
