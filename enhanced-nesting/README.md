@@ -12,10 +12,10 @@ Cần Python 3.11 trở lên và trình biên dịch `g++` hỗ trợ C++17. Ki�
 git clone https://github.com/miqua2308/ITHackathon.git dataset
 ```
 
-Vẫn từ thư mục gốc của `Hackathon2026`, vào `testing` và cài môi trường của solver.
+Vẫn từ thư mục gốc của `Hackathon2026`, vào `enhanced-nesting` và cài môi trường của solver.
 
 ```powershell
-Set-Location testing
+Set-Location enhanced-nesting
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
@@ -27,10 +27,10 @@ python -m unittest discover -s tests
 
 ### Các lần sau
 
-Từ thư mục gốc của `Hackathon2026`, vào `testing` và kích hoạt lại môi trường.
+Từ thư mục gốc của `Hackathon2026`, vào `enhanced-nesting` và kích hoạt lại môi trường.
 
 ```powershell
-Set-Location testing
+Set-Location enhanced-nesting
 .\.venv\Scripts\Activate.ps1
 python main.py solve ../dataset/train/set_000000.json --out results/solution.json
 ```
@@ -51,7 +51,7 @@ Dùng tên ở cột đầu với `--strategy`. Các tên này cũng xuất hi�
 
 ## Lệnh và chế độ chạy
 
-Chạy tất cả lệnh bên dưới từ `Hackathon2026/testing`. Xem danh sách cờ bằng `python main.py solve --help` hoặc thay `solve` bằng chế độ cần xem.
+Chạy tất cả lệnh bên dưới từ `Hackathon2026/enhanced-nesting`. Xem danh sách cờ bằng `python main.py solve --help` hoặc thay `solve` bằng chế độ cần xem.
 
 | Chế độ | Dùng khi |
 |---|---|
@@ -161,7 +161,7 @@ Các số dưới đây được đo ở lần benchmark trước khi đưa bộ
 | 32 file cố định trong `validation/val.txt` | 82,05% | 615 |
 | Toàn bộ 1.000 file | 81,65% | 18.952 |
 
-Kết quả chạy mới được lưu trong `testing/results` hoặc thư mục truyền qua `--out`.
+Kết quả chạy mới được lưu trong `enhanced-nesting/results` hoặc thư mục truyền qua `--out`.
 
 ## Code nằm ở đâu
 
