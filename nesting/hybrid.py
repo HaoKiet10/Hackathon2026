@@ -56,12 +56,22 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) 
 
     shapes = build_shapes(problem)
     per_set = sum(s.quantity for s in shapes)
-    bound = problem.area_upper_bound
-    lay = Layout(problem, shapes, capacity=per_set * (bound + 2) + 8)
+    lay = Layout(problem, shapes, capacity=per_set * (problem.area_upper_bound + 2) + 8)
+    return grow(problem, shapes, lay, best, best_n, None, deadline, seed, log, t0)[0]
 
+
+def grow(problem: Problem, shapes, lay: Layout, best: dict, best_n: int, feasible, deadline: float,
+         seed: int = 0, log=None, t0: float | None = None) -> tuple[dict, int]:
+    """Add one set at a time until time runs out: start from `feasible` (a Layout state holding
+    best_n sets on the sheet, or None to pack best_n + 1 sets greedily from scratch), drop one more
+    set's pieces into the holes and past the end, compress to the sheet length, check exactly.
+    `lay` needs room for per_set * (area bound + 2) + 8 pieces. Returns the best checked solution
+    and its n."""
+    if t0 is None:
+        t0 = time.monotonic()
+    bound = problem.area_upper_bound
     n = best_n + 1
     rng = np.random.default_rng(seed)
-    feasible = None  # layout state holding best_n sets on the sheet (None: only the baseline)
     attempt = 0
     while n <= bound and deadline - time.monotonic() > (0 if attempt == 0 else MIN_RESTART):
         # starting point for n sets: greedy strip from scratch, or one more set on the last fit
@@ -93,7 +103,7 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) 
             if log:
                 log(f"exact check rejected n={n}: {rep.errors[:2]}")
         attempt += 1
-    return best
+    return best, best_n
 
 
 def main(argv=None) -> int:
