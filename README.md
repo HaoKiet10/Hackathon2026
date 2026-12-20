@@ -84,7 +84,8 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 | v3: keep failed attempts (best-overlap restart + shake) + small rotations | 547 | 32/32 | 73.1% | 77,460,351 |
 | v4: outward-only outline simplification (40.7 → 18 vertices, +0.07% area) | 550 | 32/32 | 73.5% | 76,200,018 |
 | v4 + restart after 20 s without 0.3% progress (off by default) | 549 | 32/32 | 73.3% | 76,891,714 |
-| **v5: block tiling (`nesting.tiling`: 1- and 2-set blocks + knapsack, then grow); kernel interval-merge fix** | **558** | 32/32 | 74.4% | 73,817,685 |
+| v4 + kernel interval-merge fix (stacked identical pieces no longer read as 0.005 mm overlap) | 551 | 32/32 | 73.6% | 75,976,462 |
+| **v5: block tiling (`nesting.tiling`: 1- and 2-set blocks + knapsack, then grow); vs the row above: 9 files up, 2 down** | **558** | 32/32 | 74.4% | 73,817,685 |
 
 ## Baseline results (1000 training files)
 
