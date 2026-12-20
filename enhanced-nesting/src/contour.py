@@ -92,6 +92,67 @@ def make_pair(key, winner, separate, analysis):
     return PairPattern(unit, gain, pose.width, pose.height, unit.area/area, gain, pose.shapes)
 
 
+# A pair merged with a copy of itself must save this share of the two pair boxes. Below it the
+# larger box costs more in rectangle packing than it saves (chosen on training files outside
+# validation/val.txt: offering every copy lost sets, this bar gained them).
+PAIR_COPY_MIN_SAVING = 0.035
+
+
+def gap_box(pose):
+    """Area a pose takes in rectangle packing, including the gap to its neighbours."""
+    return (pose.width + SEARCH_GAP) * (pose.height + SEARCH_GAP)
+
+
+def smallest_box(unit):
+    return min(gap_box(unit.orient((unit.base_angle + turn) % 360)) for turn in (0, 90, 180, 270))
+
+
+def pair_copies(problem, groups, deadline, min_saving=PAIR_COPY_MIN_SAVING):
+    """Four-piece groups: each pair interlocked with a copy of itself, kept when the merged box
+    saves at least `min_saving` of the two pair boxes. Returns new groups for `groups`."""
+    pitch = max(1.1, problem.width / 1200)
+    single_box = {piece.id: smallest_box(Pattern(piece.id, (Member(piece),), piece.preferred_angle))
+                  for piece in problem.pieces}
+    added = []
+    for group in groups:
+        unit = group[0].unit
+        if not deadline.useful:
+            break
+        if len(unit.members) != 2 or any(m.piece.radius for m in unit.members):
+            continue
+        best = None
+        moving = [unit.orient(turn) for turn in (0, 90, 180, 270)]
+        for fixed in (unit.orient(0), unit.orient(90)):
+            if fixed.width > problem.length or fixed.height > problem.width:
+                continue
+            padded = strips(fixed, pitch, SEARCH_GAP)
+            for other in moving:
+                if not deadline.useful:
+                    break
+                contact = aligned_pair(fixed, other, padded, strips(other, pitch, 0)[1:-1],
+                                       pitch, problem)
+                if contact is None:
+                    continue
+                _, x, y = contact
+                shifted = tuple(Member(m.piece, m.transform.then(Transform(x=x, y=y)))
+                                for m in other.members)
+                merged = Pattern("copies", fixed.members + shifted).orient(0)
+                if (merged.width > problem.length or merged.height > problem.width
+                        or (best is not None and gap_box(merged) >= gap_box(best))):
+                    continue
+                # Strips are conservative per band; confirm the real gap between the copies.
+                if all(distance(a, b) >= SEARCH_GAP - 1e-7
+                       for a in merged.shapes[:2] for b in merged.shapes[2:]):
+                    best = merged
+        if best is None or gap_box(best) > 2 * smallest_box(unit) * (1 - min_saving):
+            continue
+        quad = Pattern(unit.key + ":copies", best.members)
+        gain = 1 - gap_box(best) / sum(single_box[m.piece.id] for m in quad.members)
+        added.append([PairPattern(quad, gain, best.width, best.height,
+                                  quad.area / (best.width * best.height), gain, best.shapes)])
+    return added
+
+
 def analyze_contours(problem, prepared, pitch, deadline):
     began = perf_counter()
     analysis = PairAnalysis([])
@@ -203,6 +264,8 @@ def pair_stage(search, bank, deadline):
     if analysis is None:
         return None
     search.run.pairing_enabled = True
+    if search.settings.pair_copies:
+        analysis.groups.extend(pair_copies(search.problem, analysis.groups, deadline))
     search.run.analysis = analysis
     search.stats["pair_seconds"] += perf_counter() - began
     plan, choices = select_patterns(search.problem, search.run.analysis.groups,
@@ -232,6 +295,8 @@ def refine_pairs(search, deadline):
         pair = group[0]
         if not deadline.useful or selected.get(pair.unit.key, 0) < 0.025*problem.set_area:
             break
+        if len(pair.unit.members) != 2:
+            continue
         lhs, rhs = pair.unit.members
         if lhs.piece.radius or rhs.piece.radius:
             continue

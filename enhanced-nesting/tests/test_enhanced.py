@@ -98,6 +98,19 @@ class EnhancedTests(unittest.TestCase):
         self.assertTrue(solution.validation.valid, solution.validation.errors)
         self.assertEqual(solution.complete_sets, 1)
 
+    def test_pair_copies_reach_every_stage_and_can_be_disabled(self):
+        # Four per set, so one set can use a 4-piece group and the pair fine-tune meets it.
+        problem = problem_from_dict({"L": 120, "W": 64, "pieces": [
+            {"id": "chevron", "quantity": 4,
+             "vertices": [[0, 0], [10, 0], [20, 10], [10, 20], [0, 20], [10, 10]]}]})
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                run = run_strategy(problem, "hybrid-compact", NestingSettings(pair_copies=enabled))
+                report = validate_solution(problem, run.solution.payload)
+                self.assertTrue(report.valid, report.errors)
+                sizes = {len(group[0].unit.members) for group in run.analysis.groups}
+                self.assertEqual(4 in sizes, enabled)
+
     def test_disabled_pairing_is_respected(self):
         settings = NestingSettings(use_pairing=False)
         for strategy in ("pairing-plus", "hybrid-plus", "hybrid-compact"):

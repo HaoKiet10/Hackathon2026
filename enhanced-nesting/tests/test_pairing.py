@@ -1,8 +1,8 @@
 from time import perf_counter
 import unittest
 
-from src.contour import find_pairs
-from src.geometry import Transform, distance
+from src.contour import PAIR_COPY_MIN_SAVING, find_pairs, pair_copies
+from src.geometry import SEARCH_GAP, Transform, distance
 from src.input_parser import problem_from_dict
 from src.optimization import Deadline
 from src.portfolio import kernels
@@ -16,6 +16,26 @@ def example():
         {"id": "square", "quantity": 2, "vertices": [[0, 0], [8, 0], [8, 8], [0, 8]]},
         {"id": "circle", "quantity": 1, "radius": 2},
     ]})
+
+
+def single_piece(name, vertices, quantity=2):
+    return problem_from_dict({"L": 400, "W": 120, "pieces": [
+        {"id": name, "quantity": quantity, "vertices": vertices}]})
+
+
+def chevron(quantity=2):
+    # Its best pair leaves notches that a second copy of the pair fills (saves about 12%).
+    return single_piece("chevron", [[0, 0], [10, 0], [20, 10], [10, 20], [0, 20], [10, 10]], quantity)
+
+
+def trapezoid():
+    # A second copy of its best pair saves only about 3.4%, under the 3.5% bar.
+    return single_piece("trapezoid", [[0, 0], [30, 0], [25, 10], [5, 10]])
+
+
+def gap_box(unit):
+    return min((pose.width + SEARCH_GAP) * (pose.height + SEARCH_GAP)
+               for pose in (unit.orient(angle) for angle in (0, 90, 180, 270)))
 
 
 class PairTests(unittest.TestCase):
@@ -48,3 +68,33 @@ class PairTests(unittest.TestCase):
                         for member in batch.unit.members]
                 self.assertEqual(sorted(flat), ["circle", "elbow", "square", "square"])
                 self.assertEqual(bool(selected), threshold == 0)
+
+    def test_pair_copies_interlock_two_copies_of_a_pair(self):
+        problem = chevron()
+        groups = find_pairs(problem, Deadline(perf_counter() + 5)).groups
+        added = pair_copies(problem, groups, Deadline(perf_counter() + 5))
+        self.assertEqual(len(added), 1)
+        group = added[0][0]
+        pair = groups[0][0]
+        self.assertEqual(group.unit.consumption, {"chevron": 4})
+        self.assertLessEqual(gap_box(group.unit), 2 * gap_box(pair.unit) * (1 - PAIR_COPY_MIN_SAVING))
+        shapes = group.unit.orient(37).shapes
+        for i in range(4):
+            for j in range(i + 1, 4):
+                self.assertGreaterEqual(distance(shapes[i], shapes[j]), 1)
+
+    def test_pair_copies_need_the_minimum_saving(self):
+        problem = trapezoid()
+        groups = find_pairs(problem, Deadline(perf_counter() + 5)).groups
+        self.assertEqual(pair_copies(problem, groups, Deadline(perf_counter() + 5)), [])
+        problem = chevron()
+        groups = find_pairs(problem, Deadline(perf_counter() + 5)).groups
+        self.assertEqual(pair_copies(problem, groups, Deadline(perf_counter() + 5), min_saving=0.5), [])
+
+    def test_pair_copies_skip_circles_and_expired_deadlines(self):
+        problem = example()
+        groups = find_pairs(problem, Deadline(perf_counter() + 5)).groups
+        added = pair_copies(problem, groups, Deadline(perf_counter() + 5))
+        self.assertTrue(all(not m.piece.radius for g in added for m in g[0].unit.members))
+        groups = find_pairs(chevron(), Deadline(perf_counter() + 5)).groups
+        self.assertEqual(pair_copies(chevron(), groups, Deadline(perf_counter() - 1)), [])
