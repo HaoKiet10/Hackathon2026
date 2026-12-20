@@ -228,7 +228,9 @@ def penetration_axis(A, na, B, nb, axis, buf):
         for k in range(cnt):
             a = buf[k, 0]
             b = buf[k, 1]
-            if a <= hi and b >= lo:
+            # merge with the same tolerance as _scan_free: intervals that meet at one shift come
+            # from different edge pairs and their ends can differ by rounding (~1e-14)
+            if a <= hi + TOUCH and b >= lo - TOUCH:
                 if a < lo:
                     lo = a
                     changed = True

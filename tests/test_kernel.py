@@ -147,3 +147,20 @@ def test_outward_simplification_contains_and_is_cheap():
         assert Q.is_valid and Q.buffer(1e-9).covers(P)
         assert Q.area <= P.area * (1 + SIMPLIFY_BUDGET) + 1e-6
         assert len(q) <= len(infl)
+
+
+def test_penetration_sees_stacked_congruent_pieces():
+    # Two copies of one piece pushed to the same edge, 0.0048 mm apart in y (from a compressed
+    # set_000640 block). The contact intervals of the edge pairs meet at the shift where the
+    # pieces coincide, but rounding leaves ~3e-14 gaps between their ends; they must still merge.
+    A = np.array([[-5.0989999999997693e-01, 6.1240388751572527e+02],
+                  [-5.0990000000000002e-01, 2.2224650174949565e+02],
+                  [1.5372100000000000e+01, 2.2224650174949565e+02],
+                  [1.5372100000000021e+01, 5.9386206393881776e+02]])
+    B = np.array([[-5.0989999999997693e-01, 6.1239911740504397e+02],
+                  [-5.0990000000000002e-01, 2.2224173163881434e+02],
+                  [1.5372100000000000e+01, 2.2224173163881434e+02],
+                  [1.5372100000000021e+01, 5.9385729382813645e+02]])
+    buf = np.empty((1000, 2))
+    assert K.penetration_axis(A, 4, B, 4, 1, buf) > 390.0
+    assert K.penetration(A, 4, bb(A), B, 4, bb(B), buf) == pytest.approx(15.882, abs=1e-3)
