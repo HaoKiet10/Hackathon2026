@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from nesting import baseline, tiling
 from nesting.checker import check
-from nesting.geometry import load_problem
+from nesting.geometry import load_problem, problem_from_dict
 from nesting.shapes import build_shapes
 from nesting.tiling import Block, assemble, pick_block, sets_for, target_pitch
 
@@ -78,3 +79,53 @@ def test_assembled_blocks_pass_exact_check(name):
     rep = check(p, lay.to_solution())
     assert rep.valid, rep.errors[:5]
     assert rep.n == n and lay.length_used() <= p.L
+
+
+@needs_data
+def test_shrink_to_reaches_pitch_target():
+    # compress aims at a length; the pitch's margin over the length changes as pieces move, so
+    # reaching the length once can leave the pitch a hair above the target (set_000841, k = 2)
+    p = load_problem(TRAIN / "set_000841.json")
+    shapes = build_shapes(p)
+    b1 = Block(p, shapes, 1, time.monotonic() + 10)
+    assert b1.shrink_to(target_pitch({1: b1.pitch}, 1, p.L), time.monotonic() + 10)
+    b2 = Block.from_copies(b1, 2)
+    t2 = target_pitch({1: b1.pitch, 2: b2.pitch}, 2, p.L)
+    assert b2.shrink_to(t2, time.monotonic() + 20)
+    assert b2.pitch <= t2
+
+
+# ---- the solver -------------------------------------------------------------------------------
+
+@needs_data
+def test_tiling_never_worse_than_baseline():
+    p = load_problem(TRAIN / "set_000000.json")
+    rep = check(p, tiling.solve(p, time_limit=15))
+    assert rep.valid, rep.errors[:5]
+    assert rep.n >= check(p, baseline.solve(p)).n
+
+
+def test_nothing_fits_returns_valid():
+    # a 1600 mm square fits the 1500 mm sheet width in no rotation
+    p = problem_from_dict({"L": 6000, "W": 1500, "pieces": [
+        {"id": "big", "quantity": 1, "vertices": [[0, 0], [1600, 0], [1600, 1600], [0, 1600]]}]})
+    rep = check(p, tiling.solve(p, time_limit=5))
+    assert rep.valid and rep.n == 0
+
+
+def test_circles_tile_validly():
+    p = problem_from_dict({"L": 6000, "W": 1500, "pieces": [
+        {"id": "R1", "quantity": 2, "vertices": [[0, 0], [600, 0], [600, 800], [0, 800]]},
+        {"id": "C1", "quantity": 1, "radius": 500}]})
+    rep = check(p, tiling.solve(p, time_limit=10))
+    assert rep.valid, rep.errors[:5]
+    assert rep.n >= check(p, baseline.solve(p)).n
+
+
+@needs_data
+def test_respects_time_limit():
+    p = load_problem(TRAIN / "set_000005.json")
+    tiling.solve(p, time_limit=3)  # warm-up: numba compile time is not the solver's
+    t = time.perf_counter()
+    tiling.solve(p, time_limit=15)
+    assert time.perf_counter() - t < 15 + 3

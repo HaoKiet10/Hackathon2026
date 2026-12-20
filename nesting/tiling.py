@@ -21,13 +21,16 @@ compression always aims at a length that adds a set.
 from __future__ import annotations
 
 import math
+import time
 
+from . import baseline
+from .checker import check
 from .geometry import Problem
 from .greedy import greedy_fill
-from .hybrid import set_sequence
+from .hybrid import grow, set_sequence
 from .layout import EDGE_INSET, Layout
 from .overlap import Search, compress
-from .shapes import HALF, Shape
+from .shapes import HALF, Shape, build_shapes
 
 SEAM_SLACK = 0.5  # mm of slack in the knapsack's length budget (safe up to 1.0, see above)
 KS = (1, 2)  # sets per block
@@ -137,7 +140,14 @@ class Block:
     def shrink_to(self, pitch_target: float, deadline: float) -> bool:
         """Compress toward pitch_target until it is reached or the deadline passes; the layout
         stays at its shortest feasible state. True if the pitch is now at most pitch_target."""
-        compress(self.S, max(1.0, pitch_target - (self.pitch - self.length)), deadline)
+        while self.pitch > pitch_target and time.monotonic() < deadline:
+            # compress aims at a length; the pitch's margin over the length changes as pieces move
+            # to the ends, so re-aim from the new margin until the pitch itself is reached. Aim a
+            # hair below: targets are exact knapsack boundaries, and rounding must not leave the
+            # pitch 1e-13 above one (that would also re-aim at the same length forever)
+            aim = pitch_target - 1e-6 - (self.pitch - self.length)
+            if not compress(self.S, max(1.0, aim), deadline):
+                break
         return self.pitch <= pitch_target
 
 
@@ -163,3 +173,93 @@ def assemble(problem: Problem, shapes: list[Shape], blocks: dict[int, Block], co
     if lay.length_used() > problem.L:
         raise ValueError(f"blocks need {lay.length_used():.3f} mm > L = {problem.L}")
     return lay
+
+
+def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) -> dict:
+    """Baseline floor, then blocks shrunk toward the knapsack's next-set targets (up to
+    BLOCK_FRAC of the time), assembled and checked exactly, then grown one set at a time."""
+    t0 = time.monotonic()
+    deadline = t0 + time_limit
+    block_deadline = t0 + BLOCK_FRAC * time_limit
+    L = problem.L
+
+    best = baseline.solve(problem, min(10.0, 0.1 * time_limit))
+    best_n = check(problem, best).n
+    if log:
+        log(f"baseline n={best_n} ({time.monotonic() - t0:.1f}s)")
+
+    shapes = build_shapes(problem)
+    per_set = sum(s.quantity for s in shapes)
+    cap = per_set * (problem.area_upper_bound + 2) + 8
+    feasible = None
+    lay = None
+
+    def slice_end() -> float:
+        return min(block_deadline, time.monotonic() + SLICE)
+
+    b1 = Block(problem, shapes, 1, block_deadline, seed)
+    if b1.ok:
+        b1.shrink_to(target_pitch({1: b1.pitch}, 1, L), slice_end())
+        blocks = {1: b1, 2: Block.from_copies(b1, 2, seed + 1)}
+        failed: set[int] = set()
+        while time.monotonic() < block_deadline and failed != set(KS):
+            pitches = {k: b.pitch for k, b in blocks.items()}
+            k = pick_block(pitches, L) if not failed else (set(KS) - failed).pop()
+            target = target_pitch(pitches, k, L)
+            ok = blocks[k].shrink_to(target, slice_end())
+            if ok:
+                failed.clear()
+                if k == 1 and 2 * b1.pitch < blocks[2].pitch:
+                    blocks[2] = Block.from_copies(b1, 2, seed + 1)
+            else:
+                failed.add(k)
+            if log:
+                now = {kk: b.pitch for kk, b in blocks.items()}
+                log(f"block k={k} pitch={blocks[k].pitch:.1f} target={target:.1f} ok={ok} "
+                    f"sets={sets_for(now, L)[0]} ({time.monotonic() - t0:.1f}s)")
+        n_t, counts = sets_for({k: b.pitch for k, b in blocks.items()}, L)
+        if n_t > 0 and n_t >= best_n:
+            try:
+                lay = assemble(problem, shapes, blocks, counts, cap)
+            except ValueError as e:
+                if log:
+                    log(f"assembly failed: {e}")
+                lay = None
+            if lay is not None:
+                sol = lay.to_solution()
+                rep = check(problem, sol)
+                if rep.valid and rep.n == n_t:
+                    best, best_n, feasible = sol, n_t, lay.copy_state()
+                elif log:
+                    log(f"exact check rejected the tiled n={n_t}: {rep.errors[:2]}")
+        if log:
+            log(f"tiled n={n_t} counts={counts} kept={feasible is not None} "
+                f"({time.monotonic() - t0:.1f}s)")
+    if feasible is None:
+        lay = Layout(problem, shapes, cap)
+    best, _ = grow(problem, shapes, lay, best, best_n, feasible, deadline, seed, log, t0)
+    return best
+
+
+def main(argv=None) -> int:
+    import argparse
+    import json
+
+    from .geometry import load_problem
+
+    ap = argparse.ArgumentParser(description="Block tiling nesting solver")
+    ap.add_argument("input")
+    ap.add_argument("output")
+    ap.add_argument("--time-limit", type=float, default=100.0)
+    args = ap.parse_args(argv)
+    problem = load_problem(args.input)
+    sol = solve(problem, args.time_limit, log=print)
+    with open(args.output, "w", encoding="utf-8") as f:
+        json.dump(sol, f)
+    rep = check(problem, sol)
+    print(f"n={rep.n} valid={rep.valid} utilization={rep.utilization:.4f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
