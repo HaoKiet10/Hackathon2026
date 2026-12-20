@@ -1,7 +1,16 @@
 """Block tiling: the knapsack over block pitches, blocks and their assembly, and the solver."""
+import time
+from pathlib import Path
+
 import pytest
 
-from nesting.tiling import pick_block, sets_for, target_pitch
+from nesting.checker import check
+from nesting.geometry import load_problem
+from nesting.shapes import build_shapes
+from nesting.tiling import Block, assemble, pick_block, sets_for, target_pitch
+
+TRAIN = Path(__file__).resolve().parents[1] / "dataset" / "train"
+needs_data = pytest.mark.skipif(not TRAIN.exists(), reason="dataset not cloned")
 
 
 # ---- knapsack (hand-checked with the throwaway test's block lengths + 1 mm) ------------------
@@ -38,3 +47,34 @@ def test_target_pitch_reaches_next_set():
 def test_pick_block_prefers_smaller_shrink():
     # the two-set block needs 545.5 / 562 (-2.9%), the one-set block 272.75 / 307 (-11%)
     assert pick_block({1: 307.0, 2: 562.0}, 6000) == 2
+
+
+# ---- blocks and assembly ----------------------------------------------------------------------
+
+@needs_data
+def test_block_packs_one_set_and_copies():
+    p = load_problem(TRAIN / "set_000005.json")
+    shapes = build_shapes(p)
+    b1 = Block(p, shapes, 1, time.monotonic() + 10)
+    assert b1.ok and b1.lay.count == sum(s.quantity for s in shapes)
+    b1.shrink_to(0.0, time.monotonic() + 10)
+    assert b1.S.exact_ok()
+    b2 = Block.from_copies(b1, 2)
+    assert b2.k == 2 and b2.lay.count == 2 * b1.lay.count
+    assert b2.pitch == pytest.approx(2 * b1.pitch, abs=1e-6)
+
+
+@needs_data
+@pytest.mark.parametrize("name", ["set_000005.json", "set_000640.json"])
+def test_assembled_blocks_pass_exact_check(name):
+    # set_000640 has sharper pieces: mitred corners reach furthest across the seams
+    p = load_problem(TRAIN / name)
+    shapes = build_shapes(p)
+    b1 = Block(p, shapes, 1, time.monotonic() + 10)
+    b1.shrink_to(0.0, time.monotonic() + 10)
+    blocks = {1: b1, 2: Block.from_copies(b1, 2)}
+    n, counts = sets_for({k: b.pitch for k, b in blocks.items()}, p.L)
+    lay = assemble(p, shapes, blocks, counts, capacity=sum(s.quantity for s in shapes) * (n + 2) + 8)
+    rep = check(p, lay.to_solution())
+    assert rep.valid, rep.errors[:5]
+    assert rep.n == n and lay.length_used() <= p.L

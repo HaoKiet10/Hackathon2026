@@ -22,6 +22,13 @@ from __future__ import annotations
 
 import math
 
+from .geometry import Problem
+from .greedy import greedy_fill
+from .hybrid import set_sequence
+from .layout import EDGE_INSET, Layout
+from .overlap import Search, compress
+from .shapes import HALF, Shape
+
 SEAM_SLACK = 0.5  # mm of slack in the knapsack's length budget (safe up to 1.0, see above)
 KS = (1, 2)  # sets per block
 BLOCK_FRAC = 0.6  # share of the time limit the block phase may use
@@ -82,3 +89,77 @@ def target_pitch(pitches: dict[int, float], k: int, L: float, slack: float = SEA
 def pick_block(pitches: dict[int, float], L: float, slack: float = SEAM_SLACK) -> int:
     """The block whose next target needs the smallest relative shrink."""
     return max(pitches, key=lambda k: (target_pitch(pitches, k, L, slack) / pitches[k], k))
+
+
+class Block:
+    """k sets packed on their own strip of the sheet's width, shrunk by `compress`."""
+
+    def __init__(self, problem: Problem, shapes: list[Shape], k: int, deadline: float, seed: int = 0):
+        per_set = sum(s.quantity for s in shapes)
+        self.problem, self.shapes, self.k = problem, shapes, k
+        self.lay = Layout(problem, shapes, capacity=per_set * k + 8)
+        self.lay.L = 3 * problem.L
+        left = greedy_fill(self.lay, set_sequence(shapes, k), deadline, y_steps=16)
+        self.ok = not left
+        self.S = Search(self.lay, seed)
+
+    @classmethod
+    def from_copies(cls, block: "Block", copies: int, seed: int = 0) -> "Block":
+        """copies translated copies of block side by side, one pitch apart."""
+        b = cls.__new__(cls)
+        b.problem, b.shapes, b.k, b.ok = block.problem, block.shapes, block.k * copies, block.ok
+        src = block.lay
+        b.lay = Layout(block.problem, block.shapes, capacity=src.count * copies + 8)
+        b.lay.L = 3 * block.problem.L
+        p = block.pitch
+        for j in range(copies):
+            for i in range(src.count):
+                b.lay.add(int(src.type[i]), float(src.theta[i]), float(src.pos[i, 0]) + j * p,
+                          float(src.pos[i, 1]))
+        b.S = Search(b.lay, seed)
+        return b
+
+    @property
+    def x_extent(self) -> tuple[float, float]:
+        """Min and max x over the inflated pieces."""
+        bbs = self.lay.bbs[:self.lay.count]
+        return float(bbs[:, 0].min()), float(bbs[:, 2].max())
+
+    @property
+    def pitch(self) -> float:
+        a, b = self.x_extent
+        return b - a + 1e-3
+
+    @property
+    def length(self) -> float:
+        return self.lay.length_used()
+
+    def shrink_to(self, pitch_target: float, deadline: float) -> bool:
+        """Compress toward pitch_target until it is reached or the deadline passes; the layout
+        stays at its shortest feasible state. True if the pitch is now at most pitch_target."""
+        compress(self.S, max(1.0, pitch_target - (self.pitch - self.length)), deadline)
+        return self.pitch <= pitch_target
+
+
+def assemble(problem: Problem, shapes: list[Shape], blocks: dict[int, Block], counts: dict[int, int],
+             capacity: int) -> Layout:
+    """counts[k] copies of each block along the sheet, larger blocks first, each block starting
+    1e-3 mm past the previous one's inflated pieces (so a block takes exactly its pitch)."""
+    lay = Layout(problem, shapes, capacity)
+    lay.L = problem.L
+    prev_max = None
+    for k in sorted(counts, reverse=True):
+        b = blocks[k]
+        lo, hi = b.x_extent
+        src = b.lay
+        for _ in range(counts[k]):
+            # the first block's inflated pieces start at -HALF + EDGE_INSET: its outlines stay at
+            # x >= EDGE_INSET because inflation is at least HALF everywhere
+            off = (-HALF + EDGE_INSET if prev_max is None else prev_max + 1e-3) - lo
+            for i in range(src.count):
+                lay.add(int(src.type[i]), float(src.theta[i]), float(src.pos[i, 0]) + off,
+                        float(src.pos[i, 1]))
+            prev_max = hi + off
+    if lay.length_used() > problem.L:
+        raise ValueError(f"blocks need {lay.length_used():.3f} mm > L = {problem.L}")
+    return lay
