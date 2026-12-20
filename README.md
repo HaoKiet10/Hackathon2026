@@ -16,6 +16,8 @@ git clone https://github.com/miqua2308/ITHackathon.git dataset
 ```powershell
 # solve one input with the hybrid solver (the first run compiles the numba kernels, ~1 min)
 .venv\Scripts\python -m nesting.hybrid dataset\train\set_000000.json out\set_000000.json --time-limit 100
+# or with block tiling (packs 1- and 2-set blocks, repeats them along the sheet, then grows)
+.venv\Scripts\python -m nesting.tiling dataset\train\set_000000.json out\set_000000.json --time-limit 100
 # or with the fast baseline
 .venv\Scripts\python -m nesting.baseline dataset\train\set_000000.json -o out\set_000000.json
 # check it (same rules as the official checker)
@@ -61,6 +63,7 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 | `nesting/baseline.py` | Baseline: each piece in its minimum-area bounding rectangle, rectangles grown by the gap and packed with MaxRects, largest feasible n by binary search |
 | `nesting/maxrects.py` | MaxRects rectangle packer |
 | `nesting/hybrid.py` | Main solver: baseline floor, then greedy strip packing of one more set and overlap-minimising compression down to the sheet length; repeats while it succeeds, returns the best layout that passed the exact check |
+| `nesting/tiling.py` | Block tiling: packs 1-set and 2-set blocks with the hybrid's greedy and compression, picks the block mix by a knapsack over block pitches, assembles the sheet, then grows it with `hybrid.grow` |
 | `nesting/shapes.py` | Preprocessing: pieces centred, inflated by half the gap plus a 0.01 mm margin (mitre offset), collinear vertices dropped, outlines simplified outward only (adds at most 0.1% area, the result always contains the input), candidate angles from the minimum-area rectangle |
 | `nesting/kernel.py` | numba kernels: exact shift intervals between polygon edges, penetration depth along an axis (with containment), first free shift (bottom-left placement), weighted overlap and the move search |
 | `nesting/layout.py` | Layout state (placed polygons, bboxes, angles, positions) and conversion to the output format |
@@ -79,8 +82,9 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 | v2: random-slice shrink only | 542 | 32/32 | 72.4% | 79,468,608 |
 | v2: alternate clamp / random slice after each failure | 543 | 32/32 | 72.7% | 78,773,752 |
 | v3: keep failed attempts (best-overlap restart + shake) + small rotations | 547 | 32/32 | 73.1% | 77,460,351 |
-| **v4: outward-only outline simplification (40.7 → 18 vertices, +0.07% area)** | **550** | 32/32 | 73.5% | 76,200,018 |
+| v4: outward-only outline simplification (40.7 → 18 vertices, +0.07% area) | 550 | 32/32 | 73.5% | 76,200,018 |
 | v4 + restart after 20 s without 0.3% progress (off by default) | 549 | 32/32 | 73.3% | 76,891,714 |
+| **v5: block tiling (`nesting.tiling`: 1- and 2-set blocks + knapsack, then grow); kernel interval-merge fix** | **558** | 32/32 | 74.4% | 73,817,685 |
 
 ## Baseline results (1000 training files)
 
