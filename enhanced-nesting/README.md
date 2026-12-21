@@ -44,10 +44,10 @@ Dùng tên ở cột đầu với `--strategy`. Các tên này cũng xuất hi�
 | Tên dùng trong lệnh | Cách xếp |
 |---|---|
 | `greedy-plus` | Dùng hình chữ nhật bao từng miếng. Thử nhiều thứ tự, góc xoay và quy tắc MaxRects để đặt chúng vào các ô còn trống. |
-| `pairing-plus` | Bắt đầu từ Greedy+. Ghép những miếng có thể dùng chung một hộp bao nhỏ hơn. Thử chọn cặp theo số lượng từng bộ và theo tổng số lượng trên cả tấm. |
+| `pairing-plus` | Bắt đầu từ Greedy+. Ghép những miếng có thể dùng chung một hộp bao nhỏ hơn. Thử chọn cặp theo số lượng từng bộ và theo tổng số lượng trên cả tấm. Ghép thêm hai bản của cùng một cặp thành nhóm 4 miếng khi hộp bao của nhóm nhỏ hơn hai hộp của cặp ít nhất 3,5%. |
 | `contour` | Bắt đầu từ Greedy+. Dùng biên của từng miếng để tìm khoảng trống trên các dải ngang. |
 | `hybrid-plus` | Kết hợp Pairing+, chỉnh góc của cặp, thử cách chọn cặp khác và chạy nhiều cấu hình Contour. |
-| `hybrid-compact` | Lấy layout Hybrid+ làm mốc. Thử thêm một bộ bằng cách nén layout của các miếng lớn, rồi chèn miếng nhỏ vào phần vải còn trống, kể cả khe giữa hai miếng đã ghép. |
+| `hybrid-compact` | Lấy layout Hybrid+ làm mốc. Thử thêm một bộ bằng cách nén layout của các miếng lớn, rồi chèn miếng nhỏ vào phần vải còn trống, kể cả khe giữa hai miếng đã ghép. Nếu không thêm được bộ nào, thử lại bước nén với seed mới cho đến khi hết thời gian. |
 
 ## Lệnh và chế độ chạy
 
@@ -148,6 +148,8 @@ Lệnh trả về số bộ hợp lệ và danh sách lỗi, gồm sai số lư�
 | `--threshold TỶ_LỆ` | `solve`, `benchmark` | Mức giảm diện tích hộp bao tối thiểu khi chọn cặp. Mặc định 0. Ví dụ `0.05` yêu cầu giảm ít nhất 5%. |
 | `--no-pairing` | `solve`, `benchmark` | Tắt ghép cặp. |
 | `--no-angle-refinement` | `solve`, `benchmark` | Bỏ bước tinh chỉnh góc của cặp trong Hybrid+. |
+| `--no-pair-copies` | `solve`, `benchmark` | Không ghép hai bản của cùng một cặp thành nhóm 4 miếng. |
+| `--no-compact-reseed` | `solve`, `benchmark` | Chỉ chạy bước nén một lượt với seed mặc định, không thử lại với seed mới. Chạy nhanh hơn nhiều nhưng có thể được ít bộ hơn. |
 | `--score gain` | `solve`, `benchmark` | Cách chấm cặp hiện tại là `gain`. Có thể bỏ cờ này. |
 
 Để hạn chế số luồng NumPy khi chạy nhiều worker, có thể đặt `$env:OPENBLAS_NUM_THREADS = '1'` trong cùng phiên PowerShell.
@@ -160,6 +162,26 @@ Các số dưới đây được đo ở lần benchmark trước khi đưa bộ
 |---|---:|---:|
 | 32 file cố định trong `validation/val.txt` | 82,05% | 615 |
 | Toàn bộ 1.000 file | 81,65% | 18.952 |
+
+Sau khi thêm nhóm 4 miếng (đo lại với seed 2026, 100 giây/file, 8 worker, kiểm tra bằng validator):
+
+| Tập | Trước | Sau | File tăng / giảm |
+|---|---:|---:|---|
+| 32 file trong `validation/val.txt` | 615 bộ (82,05%) | 616 bộ (82,29%) | 1 / 0 |
+| 128 file khác trong tập train | 2.419 bộ | 2.427 bộ | 10 / 2 |
+
+Ghép mọi cặp với bản sao của nó (không có ngưỡng 3,5%) làm giảm số bộ, vì hộp lớn hơn khó xếp hơn.
+
+Sau khi thử lại bước nén với seed mới cho đến hết thời gian (cùng cách đo):
+
+| Tập | Trước | Sau | File tăng / giảm |
+|---|---:|---:|---|
+| 32 file trong `validation/val.txt` | 616 bộ (82,29%) | 618 bộ (82,61%) | 2 / 0 |
+| 128 file khác trong tập train | 2.427 bộ | 2.434 bộ | 7 / 0 |
+
+Đổi lại, mỗi file chạy gần hết giới hạn thời gian thay vì trung bình 6,6 giây: 95 giây với `--time-limit 100`, khoảng 115 giây tính từ lúc khởi động với mặc định 120 giây (đo trên 8 file `val` có nhiều miếng nhất, chạy song song). Tăng seed, chọn ngưỡng 3,5% hay đổi độ phân giải dải đều được thử trên 32 file train ngoài `val`: dải mịn hơn (0,6 mm) làm giảm 8 bộ, 48 lượt thử mỗi lần nén chỉ thêm 1 bộ, thêm ngưỡng miếng nhỏ không thay đổi gì. Lời giải có cùng số bộ được xếp theo thời gian chạy; nếu cần chạy nhanh, dùng `--no-compact-reseed`.
+
+Toàn bộ 1.000 file với bản cuối (nhóm 4 miếng và thử lại với seed mới), giới hạn mặc định 120 giây, 8 worker: 19.055 bộ (82,07%), so với 18.952 bộ (81,65%) của bản gốc, tức thêm 103 bộ. Cả 1.000 layout đều hợp lệ (kiểm tra bằng validator của repo và một bộ kiểm tra độc lập), và mọi file dừng tìm kiếm ở 114 giây.
 
 Kết quả chạy mới được lưu trong `enhanced-nesting/results` hoặc thư mục truyền qua `--out`.
 

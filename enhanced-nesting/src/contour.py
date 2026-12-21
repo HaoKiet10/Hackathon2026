@@ -92,6 +92,67 @@ def make_pair(key, winner, separate, analysis):
     return PairPattern(unit, gain, pose.width, pose.height, unit.area/area, gain, pose.shapes)
 
 
+# A pair merged with a copy of itself must save this share of the two pair boxes. Below it the
+# larger box costs more in rectangle packing than it saves (chosen on training files outside
+# validation/val.txt: offering every copy lost sets, this bar gained them).
+PAIR_COPY_MIN_SAVING = 0.035
+
+
+def gap_box(pose):
+    """Area a pose takes in rectangle packing, including the gap to its neighbours."""
+    return (pose.width + SEARCH_GAP) * (pose.height + SEARCH_GAP)
+
+
+def smallest_box(unit):
+    return min(gap_box(unit.orient((unit.base_angle + turn) % 360)) for turn in (0, 90, 180, 270))
+
+
+def pair_copies(problem, groups, deadline, min_saving=PAIR_COPY_MIN_SAVING):
+    """Four-piece groups: each pair interlocked with a copy of itself, kept when the merged box
+    saves at least `min_saving` of the two pair boxes. Returns new groups for `groups`."""
+    pitch = max(1.1, problem.width / 1200)
+    single_box = {piece.id: smallest_box(Pattern(piece.id, (Member(piece),), piece.preferred_angle))
+                  for piece in problem.pieces}
+    added = []
+    for group in groups:
+        unit = group[0].unit
+        if not deadline.useful:
+            break
+        if len(unit.members) != 2 or any(m.piece.radius for m in unit.members):
+            continue
+        best = None
+        moving = [unit.orient(turn) for turn in (0, 90, 180, 270)]
+        for fixed in (unit.orient(0), unit.orient(90)):
+            if fixed.width > problem.length or fixed.height > problem.width:
+                continue
+            padded = strips(fixed, pitch, SEARCH_GAP)
+            for other in moving:
+                if not deadline.useful:
+                    break
+                contact = aligned_pair(fixed, other, padded, strips(other, pitch, 0)[1:-1],
+                                       pitch, problem)
+                if contact is None:
+                    continue
+                _, x, y = contact
+                shifted = tuple(Member(m.piece, m.transform.then(Transform(x=x, y=y)))
+                                for m in other.members)
+                merged = Pattern("copies", fixed.members + shifted).orient(0)
+                if (merged.width > problem.length or merged.height > problem.width
+                        or (best is not None and gap_box(merged) >= gap_box(best))):
+                    continue
+                # Strips are conservative per band; confirm the real gap between the copies.
+                if all(distance(a, b) >= SEARCH_GAP - 1e-7
+                       for a in merged.shapes[:2] for b in merged.shapes[2:]):
+                    best = merged
+        if best is None or gap_box(best) > 2 * smallest_box(unit) * (1 - min_saving):
+            continue
+        quad = Pattern(unit.key + ":copies", best.members)
+        gain = 1 - gap_box(best) / sum(single_box[m.piece.id] for m in quad.members)
+        added.append([PairPattern(quad, gain, best.width, best.height,
+                                  quad.area / (best.width * best.height), gain, best.shapes)])
+    return added
+
+
 def analyze_contours(problem, prepared, pitch, deadline):
     began = perf_counter()
     analysis = PairAnalysis([])
@@ -203,6 +264,8 @@ def pair_stage(search, bank, deadline):
     if analysis is None:
         return None
     search.run.pairing_enabled = True
+    if search.settings.pair_copies:
+        analysis.groups.extend(pair_copies(search.problem, analysis.groups, deadline))
     search.run.analysis = analysis
     search.stats["pair_seconds"] += perf_counter() - began
     plan, choices = select_patterns(search.problem, search.run.analysis.groups,
@@ -232,6 +295,8 @@ def refine_pairs(search, deadline):
         pair = group[0]
         if not deadline.useful or selected.get(pair.unit.key, 0) < 0.025*problem.set_area:
             break
+        if len(pair.unit.members) != 2:
+            continue
         lhs, rhs = pair.unit.members
         if lhs.piece.radius or rhs.piece.radius:
             continue
@@ -306,8 +371,9 @@ def sheet_pairs(search, deadline, retries=0):
     search.record("sheet-pairing", before, began, candidate, search.best, **winning)
 
 
-def compact_trial(search, plan, cutoff, deadline):
-    """Pack large units first and expose the gaps inside pairs to the fillers."""
+def compact_trial(search, plan, cutoff, deadline, seed=None):
+    """Pack large units first and expose the gaps inside pairs to the fillers. `seed` drives the
+    kernel's random strip starts (default: the search seed)."""
     problem = search.problem
     pitch = max(1.25, problem.width / 1200)
     prepared = prepare(problem, pitch, deadline, plan)
@@ -341,7 +407,8 @@ def compact_trial(search, plan, cutoff, deadline):
     stats = np.zeros((1, 3), dtype=np.int32)
     written = kernels().compact(problem.length, problem.width, pitch, SEARCH_GAP,
                                 sizes, len(poses), profiles, padded, raw, jobs, large,
-                                output, 12, search.settings.seed, deadline.remaining,
+                                output, 12, search.settings.seed if seed is None else seed,
+                                deadline.remaining,
                                 first, second, len(jobs)-large, stats)
     attempts, fills, moves = map(int, stats[0])
     search.stats["packing_attempts"] += attempts + fills
@@ -349,14 +416,24 @@ def compact_trial(search, plan, cutoff, deadline):
     return materialize(poses, output) if written == len(output) else None, detail
 
 
+# Seed step between gap-filling rounds (a prime, so rounds never repeat a seed).
+RESEED_STEP = 7919
+
+
 def compact_sheet(search):
-    """Try one more set, varying which piece types are left for the gaps."""
+    """Try one more set, varying which piece types are left for the gaps. When no variant fits,
+    start another round with a new kernel seed until the deadline (unless compact_reseed is off):
+    on held-out files this added sets on 9 of 160 and never lost one. A round in which no attempt
+    reached the kernel ends the search, since the seed is all that changes between rounds."""
     problem = search.problem
     largest = max(piece.features.area for piece in problem.pieces)
+    round_ = 0
     while search.useful:
         before = search.best.complete_sets
         target = before + 1
+        seed = search.settings.seed + RESEED_STEP * round_
         seen = set()
+        seeded = False
         for fraction in (0.12, 0.04, 0.25, 0.0):
             if not search.useful:
                 return
@@ -369,17 +446,21 @@ def compact_sheet(search):
             groups = [g for g in search.run.analysis.groups
                       if all(m.piece.id not in small for m in g[0].unit.members)]
             plan, choices = select_patterns(problem, groups, threshold=search.settings.threshold, sets=target)
-            layout, detail = compact_trial(search, plan, cutoff, search.deadline.before_validation())
+            layout, detail = compact_trial(search, plan, cutoff, search.deadline.before_validation(),
+                                           seed)
             search.stats["nesting_seconds"] += perf_counter() - began
+            seeded = seeded or "strip_attempts" in detail
             candidate = search.evaluate(layout) if layout else None
             improved = search.submit(candidate)
             search.record("contour-compression", before, began, candidate, search.best,
-                          target=target, filler_fraction=fraction, **detail)
+                          target=target, filler_fraction=fraction, seed=seed, **detail)
             if improved:
                 search.known_pairs.update((p.unit.key, (p, n / target)) for p, n in choices)
                 break
         else:
-            return
+            if not (search.settings.compact_reseed and seeded):
+                return
+            round_ += 1
 
 
 def enhanced(search, strategy):
