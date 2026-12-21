@@ -21,6 +21,7 @@ compression always aims at a length that adds a set.
 from __future__ import annotations
 
 import math
+import os
 import time
 
 from . import baseline
@@ -33,9 +34,13 @@ from .overlap import Search, compress
 from .shapes import HALF, Shape, build_shapes
 
 SEAM_SLACK = 0.5  # mm of slack in the knapsack's length budget (safe up to 1.0, see above)
-KS = (1, 2)  # sets per block
-BLOCK_FRAC = 0.6  # share of the time limit the block phase may use
-SLICE = 10.0  # s per compression slice of one block
+# Block-phase settings, tuned on the tune split (32 train files, 100 s): patience 3 gave +7 sets
+# over patience 1; giving the block phase 80% of the time instead of 60% was within noise (+1);
+# 5 s slices, patience 6, and a 2-set block packed from scratch (instead of two copies of the
+# 1-set block) did worse. The environment variables are for benchmarking.
+BLOCK_FRAC = float(os.environ.get("NESTING_BLOCK_FRAC", "0.8"))  # share of the time limit
+SLICE = float(os.environ.get("NESTING_SLICE", "10"))  # s per compression slice of one block
+PATIENCE = int(os.environ.get("NESTING_PATIENCE", "3"))  # failed slices in a row before a block stops
 _FLOOR_TOL = 1e-9  # relative tolerance for floors at exact boundaries
 
 
@@ -89,9 +94,12 @@ def target_pitch(pitches: dict[int, float], k: int, L: float, slack: float = SEA
     return best
 
 
-def pick_block(pitches: dict[int, float], L: float, slack: float = SEAM_SLACK) -> int:
-    """The block whose next target needs the smallest relative shrink."""
-    return max(pitches, key=lambda k: (target_pitch(pitches, k, L, slack) / pitches[k], k))
+def pick_block(pitches: dict[int, float], L: float, slack: float = SEAM_SLACK,
+               among: set[int] | None = None) -> int:
+    """The block (of those in `among`, default all) whose next target needs the smallest relative
+    shrink."""
+    ks = [k for k in pitches if among is None or k in among]
+    return max(ks, key=lambda k: (target_pitch(pitches, k, L, slack) / pitches[k], k))
 
 
 class Block:
@@ -175,6 +183,45 @@ def assemble(problem: Problem, shapes: list[Shape], blocks: dict[int, Block], co
     return lay
 
 
+def block_phase(problem: Problem, shapes: list[Shape], deadline: float, seed: int = 0, log=None,
+                t0: float | None = None, patience: int | None = None) -> dict[int, Block] | None:
+    """Pack the 1-set block and start the 2-set block from two copies of it. Then shrink the block
+    nearest its next-set target, one slice at a time, until the deadline or until every block has
+    failed `patience` slices in a row. None if one set does not fit."""
+    patience = PATIENCE if patience is None else patience
+    t0 = time.monotonic() if t0 is None else t0
+    L = problem.L
+
+    def slice_end() -> float:
+        return min(deadline, time.monotonic() + SLICE)
+
+    b1 = Block(problem, shapes, 1, deadline, seed)
+    if not b1.ok:
+        return None
+    b1.shrink_to(target_pitch({1: b1.pitch}, 1, L), slice_end())
+    blocks = {1: b1, 2: Block.from_copies(b1, 2, seed + 1)}
+    fails = {k: 0 for k in blocks}
+    while time.monotonic() < deadline:
+        active = {k for k in blocks if fails[k] < patience}
+        if not active:
+            break
+        pitches = {k: b.pitch for k, b in blocks.items()}
+        k = pick_block(pitches, L, among=active)
+        target = target_pitch(pitches, k, L)
+        ok = blocks[k].shrink_to(target, slice_end())
+        if ok:
+            fails = {kk: 0 for kk in blocks}
+            if k == 1 and 2 * b1.pitch < blocks[2].pitch:
+                blocks[2] = Block.from_copies(b1, 2, seed + 1)
+        else:
+            fails[k] += 1
+        if log:
+            now = {kk: b.pitch for kk, b in blocks.items()}
+            log(f"block k={k} pitch={blocks[k].pitch:.1f} target={target:.1f} ok={ok} "
+                f"sets={sets_for(now, L)[0]} ({time.monotonic() - t0:.1f}s)")
+    return blocks
+
+
 def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) -> dict:
     """Baseline floor, then blocks shrunk toward the knapsack's next-set targets (up to
     BLOCK_FRAC of the time), assembled and checked exactly, then grown one set at a time."""
@@ -194,29 +241,8 @@ def solve(problem: Problem, time_limit: float = 100.0, seed: int = 0, log=None) 
     feasible = None
     lay = None
 
-    def slice_end() -> float:
-        return min(block_deadline, time.monotonic() + SLICE)
-
-    b1 = Block(problem, shapes, 1, block_deadline, seed)
-    if b1.ok:
-        b1.shrink_to(target_pitch({1: b1.pitch}, 1, L), slice_end())
-        blocks = {1: b1, 2: Block.from_copies(b1, 2, seed + 1)}
-        failed: set[int] = set()
-        while time.monotonic() < block_deadline and failed != set(KS):
-            pitches = {k: b.pitch for k, b in blocks.items()}
-            k = pick_block(pitches, L) if not failed else (set(KS) - failed).pop()
-            target = target_pitch(pitches, k, L)
-            ok = blocks[k].shrink_to(target, slice_end())
-            if ok:
-                failed.clear()
-                if k == 1 and 2 * b1.pitch < blocks[2].pitch:
-                    blocks[2] = Block.from_copies(b1, 2, seed + 1)
-            else:
-                failed.add(k)
-            if log:
-                now = {kk: b.pitch for kk, b in blocks.items()}
-                log(f"block k={k} pitch={blocks[k].pitch:.1f} target={target:.1f} ok={ok} "
-                    f"sets={sets_for(now, L)[0]} ({time.monotonic() - t0:.1f}s)")
+    blocks = block_phase(problem, shapes, block_deadline, seed, log, t0)
+    if blocks is not None:
         n_t, counts = sets_for({k: b.pitch for k, b in blocks.items()}, L)
         if n_t > 0 and n_t >= best_n:
             try:

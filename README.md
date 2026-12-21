@@ -86,7 +86,21 @@ Baseline on `val`: 32/32 valid, see `out\baseline_val\results.csv` after a run.
 | v4: outward-only outline simplification (40.7 → 18 vertices, +0.07% area) | 550 | 32/32 | 73.5% | 76,200,018 |
 | v4 + restart after 20 s without 0.3% progress (off by default) | 549 | 32/32 | 73.3% | 76,891,714 |
 | v4 + kernel interval-merge fix (stacked identical pieces no longer read as 0.005 mm overlap) | 551 | 32/32 | 73.6% | 75,976,462 |
-| **v5: block tiling (`nesting.tiling`: 1- and 2-set blocks + knapsack, then grow); vs the row above: 9 files up, 2 down** | **558** | 32/32 | 74.4% | 73,817,685 |
+| v5: block tiling (`nesting.tiling`: 1- and 2-set blocks + knapsack, then grow); vs the row above: 9 files up, 2 down | 558 | 32/32 | 74.4% | 73,817,685 |
+| **v5.1: tiling tuned on `tune` (patience 3, block phase 80% of the time); vs v4 + kernel fix: 15 files up, 1 down** | **567** | 32/32 | 76.1% | 68,717,833 |
+
+Tuning of the block phase on `tune` (32 `train` files, 100 s, total sets; repeat runs where noise mattered):
+
+| Setting | Sets |
+|---|---|
+| v5 defaults: patience 1 (a block stops after one failed slice), 60% of the time | 568, 569 |
+| patience 3, 60% | 574, 576 |
+| **patience 3, 80% (v5.1)** | **576, 576** |
+| patience 3, 90% | 576 |
+| patience 6, 60% | 572 |
+| patience 3, 5 s slices | 570 |
+| 2-set block also packed from scratch (keep the shorter) | 567 |
+| same + patience 3 | 571 |
 
 ## Baseline results (1000 training files)
 

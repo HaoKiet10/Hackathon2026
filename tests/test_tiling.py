@@ -8,7 +8,7 @@ from nesting import baseline, tiling
 from nesting.checker import check
 from nesting.geometry import load_problem, problem_from_dict
 from nesting.shapes import build_shapes
-from nesting.tiling import Block, assemble, pick_block, sets_for, target_pitch
+from nesting.tiling import Block, assemble, block_phase, pick_block, sets_for, target_pitch
 
 TRAIN = Path(__file__).resolve().parents[1] / "dataset" / "train"
 needs_data = pytest.mark.skipif(not TRAIN.exists(), reason="dataset not cloned")
@@ -48,6 +48,10 @@ def test_target_pitch_reaches_next_set():
 def test_pick_block_prefers_smaller_shrink():
     # the two-set block needs 545.5 / 562 (-2.9%), the one-set block 272.75 / 307 (-11%)
     assert pick_block({1: 307.0, 2: 562.0}, 6000) == 2
+
+
+def test_pick_block_among_blocks_still_in_play():
+    assert pick_block({1: 307.0, 2: 562.0}, 6000, among={1}) == 1
 
 
 # ---- blocks and assembly ----------------------------------------------------------------------
@@ -93,6 +97,16 @@ def test_shrink_to_reaches_pitch_target():
     t2 = target_pitch({1: b1.pitch, 2: b2.pitch}, 2, p.L)
     assert b2.shrink_to(t2, time.monotonic() + 20)
     assert b2.pitch <= t2
+
+
+@needs_data
+def test_block_phase_two_set_block_never_longer_than_copies():
+    p = load_problem(TRAIN / "set_000005.json")
+    shapes = build_shapes(p)
+    blocks = block_phase(p, shapes, time.monotonic() + 20)
+    assert set(blocks) == {1, 2}
+    assert blocks[2].lay.count == 2 * blocks[1].lay.count
+    assert blocks[2].pitch <= 2 * blocks[1].pitch + 1e-6
 
 
 # ---- the solver -------------------------------------------------------------------------------
