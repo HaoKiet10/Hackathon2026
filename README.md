@@ -3,6 +3,9 @@
 Solver and checker for the qualifying-round problem: place as many complete sets of pattern
 pieces as possible on a 6000 x 1500 mm sheet, with free rotation (no flipping) and a 1 mm gap.
 
+The [enhanced nesting solvers](enhanced-nesting/README.md) include Hybrid Compact and four other
+strategies, along with setup instructions and commands for the same 32-file validation split.
+
 ## Setup
 
 ```powershell
