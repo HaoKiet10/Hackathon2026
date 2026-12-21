@@ -170,7 +170,7 @@ Sau khi thêm nhóm 4 miếng (đo lại với seed 2026, 100 giây/file, 8 work
 | 32 file trong `validation/val.txt` | 615 bộ (82,05%) | 616 bộ (82,29%) | 1 / 0 |
 | 128 file khác trong tập train | 2.419 bộ | 2.427 bộ | 10 / 2 |
 
-Toàn bộ 1.000 file chưa được chạy lại. Ghép mọi cặp với bản sao của nó (không có ngưỡng 3,5%) làm giảm số bộ, vì hộp lớn hơn khó xếp hơn.
+Ghép mọi cặp với bản sao của nó (không có ngưỡng 3,5%) làm giảm số bộ, vì hộp lớn hơn khó xếp hơn.
 
 Sau khi thử lại bước nén với seed mới cho đến hết thời gian (cùng cách đo):
 
@@ -180,6 +180,8 @@ Sau khi thử lại bước nén với seed mới cho đến hết thời gian (
 | 128 file khác trong tập train | 2.427 bộ | 2.434 bộ | 7 / 0 |
 
 Đổi lại, mỗi file chạy gần hết giới hạn thời gian thay vì trung bình 6,6 giây: 95 giây với `--time-limit 100`, khoảng 115 giây tính từ lúc khởi động với mặc định 120 giây (đo trên 8 file `val` có nhiều miếng nhất, chạy song song). Tăng seed, chọn ngưỡng 3,5% hay đổi độ phân giải dải đều được thử trên 32 file train ngoài `val`: dải mịn hơn (0,6 mm) làm giảm 8 bộ, 48 lượt thử mỗi lần nén chỉ thêm 1 bộ, thêm ngưỡng miếng nhỏ không thay đổi gì. Lời giải có cùng số bộ được xếp theo thời gian chạy; nếu cần chạy nhanh, dùng `--no-compact-reseed`.
+
+Toàn bộ 1.000 file với bản cuối (nhóm 4 miếng và thử lại với seed mới), giới hạn mặc định 120 giây, 8 worker: 19.055 bộ (82,07%), so với 18.952 bộ (81,65%) của bản gốc, tức thêm 103 bộ. Cả 1.000 layout đều hợp lệ (kiểm tra bằng validator của repo và một bộ kiểm tra độc lập), và mọi file dừng tìm kiếm ở 114 giây.
 
 Kết quả chạy mới được lưu trong `enhanced-nesting/results` hoặc thư mục truyền qua `--out`.
 
