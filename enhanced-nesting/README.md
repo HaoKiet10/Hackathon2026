@@ -47,7 +47,7 @@ Dùng tên ở cột đầu với `--strategy`. Các tên này cũng xuất hi�
 | `pairing-plus` | Bắt đầu từ Greedy+. Ghép những miếng có thể dùng chung một hộp bao nhỏ hơn. Thử chọn cặp theo số lượng từng bộ và theo tổng số lượng trên cả tấm. Ghép thêm hai bản của cùng một cặp thành nhóm 4 miếng khi hộp bao của nhóm nhỏ hơn hai hộp của cặp ít nhất 3,5%. |
 | `contour` | Bắt đầu từ Greedy+. Dùng biên của từng miếng để tìm khoảng trống trên các dải ngang. |
 | `hybrid-plus` | Kết hợp Pairing+, chỉnh góc của cặp, thử cách chọn cặp khác và chạy nhiều cấu hình Contour. |
-| `hybrid-compact` | Lấy layout Hybrid+ làm mốc. Thử thêm một bộ bằng cách nén layout của các miếng lớn, rồi chèn miếng nhỏ vào phần vải còn trống, kể cả khe giữa hai miếng đã ghép. |
+| `hybrid-compact` | Lấy layout Hybrid+ làm mốc. Thử thêm một bộ bằng cách nén layout của các miếng lớn, rồi chèn miếng nhỏ vào phần vải còn trống, kể cả khe giữa hai miếng đã ghép. Nếu không thêm được bộ nào, thử lại bước nén với seed mới cho đến khi hết thời gian. |
 
 ## Lệnh và chế độ chạy
 
@@ -149,6 +149,7 @@ Lệnh trả về số bộ hợp lệ và danh sách lỗi, gồm sai số lư�
 | `--no-pairing` | `solve`, `benchmark` | Tắt ghép cặp. |
 | `--no-angle-refinement` | `solve`, `benchmark` | Bỏ bước tinh chỉnh góc của cặp trong Hybrid+. |
 | `--no-pair-copies` | `solve`, `benchmark` | Không ghép hai bản của cùng một cặp thành nhóm 4 miếng. |
+| `--no-compact-reseed` | `solve`, `benchmark` | Chỉ chạy bước nén một lượt với seed mặc định, không thử lại với seed mới. Chạy nhanh hơn nhiều nhưng có thể được ít bộ hơn. |
 | `--score gain` | `solve`, `benchmark` | Cách chấm cặp hiện tại là `gain`. Có thể bỏ cờ này. |
 
 Để hạn chế số luồng NumPy khi chạy nhiều worker, có thể đặt `$env:OPENBLAS_NUM_THREADS = '1'` trong cùng phiên PowerShell.
@@ -170,6 +171,15 @@ Sau khi thêm nhóm 4 miếng (đo lại với seed 2026, 100 giây/file, 8 work
 | 128 file khác trong tập train | 2.419 bộ | 2.427 bộ | 10 / 2 |
 
 Toàn bộ 1.000 file chưa được chạy lại. Ghép mọi cặp với bản sao của nó (không có ngưỡng 3,5%) làm giảm số bộ, vì hộp lớn hơn khó xếp hơn.
+
+Sau khi thử lại bước nén với seed mới cho đến hết thời gian (cùng cách đo):
+
+| Tập | Trước | Sau | File tăng / giảm |
+|---|---:|---:|---|
+| 32 file trong `validation/val.txt` | 616 bộ (82,29%) | 618 bộ (82,61%) | 2 / 0 |
+| 128 file khác trong tập train | 2.427 bộ | 2.434 bộ | 7 / 0 |
+
+Đổi lại, mỗi file chạy gần hết giới hạn thời gian thay vì trung bình 6,6 giây: 95 giây với `--time-limit 100`, khoảng 115 giây tính từ lúc khởi động với mặc định 120 giây (đo trên 8 file `val` có nhiều miếng nhất, chạy song song). Tăng seed, chọn ngưỡng 3,5% hay đổi độ phân giải dải đều được thử trên 32 file train ngoài `val`: dải mịn hơn (0,6 mm) làm giảm 8 bộ, 48 lượt thử mỗi lần nén chỉ thêm 1 bộ, thêm ngưỡng miếng nhỏ không thay đổi gì. Lời giải có cùng số bộ được xếp theo thời gian chạy; nếu cần chạy nhanh, dùng `--no-compact-reseed`.
 
 Kết quả chạy mới được lưu trong `enhanced-nesting/results` hoặc thư mục truyền qua `--out`.
 

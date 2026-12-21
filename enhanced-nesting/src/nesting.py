@@ -17,6 +17,7 @@ class NestingSettings:
     use_pairing: bool = True
     refine_angles: bool = True
     pair_copies: bool = True
+    compact_reseed: bool = True
 
 
 @dataclass(frozen=True)

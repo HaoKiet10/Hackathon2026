@@ -14,6 +14,11 @@ from src.portfolio import kernels
 from src.validator import validate_solution
 
 
+# Reseeding runs gap filling until the deadline, and its result depends on machine speed;
+# tests of other behaviour turn it off to stay fast and deterministic.
+FIXED = dict(compact_reseed=False)
+
+
 def triangles():
     return problem_from_dict({"L": 100, "W": 60, "pieces": [
         {"id": "tri", "quantity": 2, "vertices": [[0, 0], [18, 0], [0, 18]]}]})
@@ -35,7 +40,7 @@ class EnhancedTests(unittest.TestCase):
 
     def test_contour_and_pairing_can_beat_rectangle_limit(self):
         problem = triangles()
-        runs = {name: run_strategy(problem, name, NestingSettings()) for name in ENHANCED}
+        runs = {name: run_strategy(problem, name, NestingSettings(**FIXED)) for name in ENHANCED}
         base = runs["greedy-plus"].solution.complete_sets
         for name, run in runs.items():
             self.assertTrue(validate_solution(problem, run.solution.payload).valid)
@@ -53,12 +58,13 @@ class EnhancedTests(unittest.TestCase):
             {"id": "L", "quantity": 1,
              "vertices": [[2, 2], [14, 2], [14, 5], [4, 5], [4, 13], [2, 13]]}]})
         for name in ENHANCED:
-            run = run_strategy(problem, name, NestingSettings(), capture=True)
+            run = run_strategy(problem, name, NestingSettings(**FIXED), capture=True)
             report = validate_solution(problem, run.solution.payload)
             self.assertTrue(report.valid, report.errors)
             self.assertGreater(report.complete_sets, 0)
             self.assertEqual(len(report.shapes), report.complete_sets*3)
-            self.assertEqual(run.solution.payload, run_strategy(problem, name, NestingSettings()).solution.payload)
+            self.assertEqual(run.solution.payload,
+                             run_strategy(problem, name, NestingSettings(**FIXED)).solution.payload)
             self.assertTrue(all(event["improvement"] >= 0 for event in run.events))
             self.assertTrue(all(event["candidate_valid"] is not False for event in run.events))
 
@@ -105,14 +111,38 @@ class EnhancedTests(unittest.TestCase):
              "vertices": [[0, 0], [10, 0], [20, 10], [10, 20], [0, 20], [10, 10]]}]})
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
-                run = run_strategy(problem, "hybrid-compact", NestingSettings(pair_copies=enabled))
+                run = run_strategy(problem, "hybrid-compact", NestingSettings(pair_copies=enabled, **FIXED))
                 report = validate_solution(problem, run.solution.payload)
                 self.assertTrue(report.valid, report.errors)
                 sizes = {len(group[0].unit.members) for group in run.analysis.groups}
                 self.assertEqual(4 in sizes, enabled)
 
+    def test_compaction_reseeds_until_the_deadline(self):
+        # One more set never fits here, so gap filling keeps failing and decides when to stop.
+        problem = problem_from_dict({"L": 120, "W": 64, "pieces": [
+            {"id": "chevron", "quantity": 4,
+             "vertices": [[0, 0], [10, 0], [20, 10], [10, 20], [0, 20], [10, 10]]}]})
+        seeds = {}
+        for reseed in (True, False):
+            settings = NestingSettings(time_limit=4, compact_reseed=reseed)
+            run = run_strategy(problem, "hybrid-compact", settings)
+            self.assertTrue(validate_solution(problem, run.solution.payload).valid)
+            seeds[reseed] = [e["seed"] for e in run.events if e["name"] == "contour-compression"]
+        self.assertEqual(set(seeds[False]), {NestingSettings().seed})
+        self.assertGreater(len(set(seeds[True])), 1)
+        self.assertGreater(len(seeds[True]), len(seeds[False]))
+
+    def test_reseeding_stops_when_gap_filling_cannot_run(self):
+        # Nothing fits at all, so no gap-filling attempt runs and new seeds cannot help.
+        problem = problem_from_dict({"L": 60, "W": 4, "pieces": [
+            {"id": "circle", "quantity": 1, "radius": 3}]})
+        start = perf_counter()
+        run = run_strategy(problem, "hybrid-compact", NestingSettings())
+        self.assertEqual(run.solution.complete_sets, 0)
+        self.assertLess(perf_counter() - start, 10)
+
     def test_disabled_pairing_is_respected(self):
-        settings = NestingSettings(use_pairing=False)
+        settings = NestingSettings(use_pairing=False, **FIXED)
         for strategy in ("pairing-plus", "hybrid-plus", "hybrid-compact"):
             run = run_strategy(triangles(), strategy, settings)
             self.assertFalse(run.pairing_enabled)

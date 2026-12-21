@@ -60,6 +60,7 @@ def add_search_flags(parser):
     parser.add_argument("--no-angle-refinement", action="store_true")
     parser.add_argument("--no-pairing", action="store_true")
     parser.add_argument("--no-pair-copies", action="store_true")
+    parser.add_argument("--no-compact-reseed", action="store_true")
 
 
 def add_dataset_flags(parser):
@@ -82,7 +83,8 @@ def search_settings(args):
     return NestingSettings(rotation_step=args.rotation_step, threshold=args.threshold,
                            time_limit=time_limit(args), seed=args.seed, use_pairing=not args.no_pairing,
                            refine_angles=not args.no_angle_refinement,
-                           pair_copies=not args.no_pair_copies)
+                           pair_copies=not args.no_pair_copies,
+                           compact_reseed=not args.no_compact_reseed)
 
 
 def solve_one(args, settings):

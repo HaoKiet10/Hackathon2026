@@ -48,7 +48,7 @@ class BenchmarkTests(unittest.TestCase):
                 (root / f"{name}.json").write_text(json.dumps(fixture), encoding="utf-8")
             files, splits = select_datasets(root, "all", 4)
             result_dir = root / "out"
-            summary = benchmark(files, splits, "all", variants("enhanced", NestingSettings(time_limit=5)),
+            summary = benchmark(files, splits, "all", variants("enhanced", NestingSettings(time_limit=5, compact_reseed=False)),
                                 result_dir, artifacts=1, boxes=True, seed=4)
             self.assertEqual(tuple(summary["strategies"]), ENHANCED)
             for metrics in summary["strategies"].values():
