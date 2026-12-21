@@ -6,7 +6,9 @@ Validation: the files are sorted by baseline utilisation (a proxy for how hard a
 into 32 equal bins; one file is drawn from each bin with a fixed seed, so the set spans easy to
 hard. The hardest file is always included. quick.txt is every 4th validation file (8 files).
 Training: the other 968 files. Tune and fit anything learned on train only; compare versions on
-val. The lists are committed, so this only needs re-running to change the split.
+val. tune.txt: 32 training files picked from train the same way (own seed), for tuning solver
+settings at the real time limit. The lists are committed, so this only needs re-running to change
+the split.
 """
 from __future__ import annotations
 
@@ -20,12 +22,15 @@ SPLITS = ROOT / "validation"
 N_VAL = 32
 QUICK_EVERY = 4
 SEED = 2026
+TUNE_SEED = 2027
 
 
-def select(results_csv: Path) -> list[str]:
+def select(results_csv: Path, among: set[str] | None = None, seed: int = SEED) -> list[str]:
     rows = list(csv.DictReader(open(results_csv, encoding="utf-8")))
+    if among is not None:
+        rows = [r for r in rows if r["file"] in among]
     rows.sort(key=lambda r: (float(r["utilization"]), r["file"]))
-    rng = random.Random(SEED)
+    rng = random.Random(seed)
     picked = []
     for b in range(N_VAL):
         lo = b * len(rows) // N_VAL
@@ -49,7 +54,9 @@ def main(argv=None) -> int:
     write_list(SPLITS / "val.txt", val)
     write_list(SPLITS / "quick.txt", val[::QUICK_EVERY])
     write_list(SPLITS / "train.txt", train)
-    print(f"train {len(train)}  val {len(val)}  quick {len(val[::QUICK_EVERY])}")
+    tune = select(Path(a.results), among=set(train), seed=TUNE_SEED)
+    write_list(SPLITS / "tune.txt", tune)
+    print(f"train {len(train)}  val {len(val)}  quick {len(val[::QUICK_EVERY])}  tune {len(tune)}")
     return 0
 
 

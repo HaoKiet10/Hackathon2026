@@ -23,7 +23,7 @@ from nesting.checker import check  # noqa: E402
 from nesting.geometry import load_problem  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-SPLITS = ("train", "val", "quick")
+SPLITS = ("train", "val", "quick", "tune")
 
 
 def input_files(source: str) -> list[Path]:
@@ -57,7 +57,7 @@ def run_one(args):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("source", nargs="?", default="val", help="train | val | quick | a folder of inputs")
+    ap.add_argument("source", nargs="?", default="val", help="train | val | quick | tune | a folder of inputs")
     ap.add_argument("--solver", default="baseline")
     ap.add_argument("--out", default=None, help="default out/<solver>_<source>")
     ap.add_argument("--limit", type=int, default=0)

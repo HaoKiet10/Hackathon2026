@@ -45,6 +45,7 @@ solver versions on `val`, always with the same time limit.
 | `train` | 968 | Tuning, learning |
 | `val` | 32, hardest first; mean baseline utilisation 67.2% (all 1000: 67.3%) | Compare versions, 100 s each (~7 min on 8 workers) |
 | `quick` | 8, every 4th `val` file | Quick check after small edits, 30 s each |
+| `tune` | 32 `train` files, picked like `val` (own seed) | Tuning solver settings at the real time limit, 100 s each |
 
 ```powershell
 .venv\Scripts\python scripts\evaluate.py quick --solver <module> --time-limit 30 --workers 8
